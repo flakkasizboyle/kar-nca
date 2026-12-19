@@ -26,7 +26,7 @@ button:hover{background:#465461}.stat{background:#252c34;border:1px solid #39434
 <div id="controls"><span>Simülasyon hızı:</span>
 <button data-speed="1">1×</button><button data-speed="2">2×</button><button data-speed="5">5×</button><button data-speed="10">10×</button><button data-speed="20">20×</button><b id="speedText">1×</b></div>
 <div id="help">İşçiler toz tanesi büyüklüğündeki toprağı taşır. Organik biçimli odalar belirli büyüklüğe ulaşınca kazı durur. Kraliçe odası, yavru odası ve yiyecek deposu zamanla oluşur; işçiler yavruları ve yiyecekleri taşır.</div>
-<footer id="version">Sürüm v2</footer>
+<footer id="version">Sürüm v3</footer>
 <script>
 "use strict";
 const canvas=document.getElementById("canvas"),ctx=canvas.getContext("2d");
@@ -72,6 +72,15 @@ function pathfind(start,goal){
  }return null;
 }
 function roomDug(room){return blobCells(room).filter(p=>soil[p.y]?.[p.x]===0).length}
+function roomOpenTarget(room,preferred){
+ const cells=blobCells(room).filter(p=>isOpen(p.x,p.y));
+ if(!cells.length)return null;
+ if(preferred&&isOpen(preferred.x,preferred.y))return preferred;
+ cells.sort((a,b)=>Math.hypot(a.x-room.x,a.y-room.y)-Math.hypot(b.x-room.x,b.y-room.y));
+ return cells[0];
+}
+function nurseryReady(){return roomDug(rooms[1])>=8&&!!roomOpenTarget(rooms[1],{x:40,y:39})}
+function storageReady(){return roomDug(rooms[2])>=5&&!!roomOpenTarget(rooms[2],{x:57,y:52})}
 function targetFor(ant){
  for(const p of plan){const k=key(p);if(soil[p.y][p.x]===0||reserved.has(k))continue;
   const room=rooms.find(r=>p.room===r.id);
@@ -88,8 +97,9 @@ function surfaceFood(){if(tick%1500===0&&foods.length<5){foods.push({x:8+Math.ra
 function nearestFood(a){return foods.filter(f=>f.amount>0).sort((u,v)=>Math.abs(u.x-a.x)-Math.abs(v.x-a.x))[0]}
 function updateAnt(a){
  a.phase+=.045;
+ if(a.state==="nurseryRest"){if(--a.timer<=0){if(!setPath(a,HOME,"returning")){a.x=CENTER;a.y=HOME.y;a.state="surface"}}return}
  if(a.state==="surface"){
-  if(a.role==="forager"&&foods.some(f=>f.amount>0)){const f=nearestFood(a);a.targetFood=f;a.state="toFood";return}
+  if(a.role==="forager"&&storageReady()&&foods.some(f=>f.amount>0)){const f=nearestFood(a);a.targetFood=f;a.state="toFood";return}
   a.x+=a.vx;a.facing=a.vx>0?1:-1;if(a.x<3||a.x>W-3)a.vx*=-1;
   if(tick>220&&Math.random()<.004)assignDig(a);
   if(tick>500&&Math.random()<.0018){a.role="forager"}
@@ -100,7 +110,7 @@ function updateAnt(a){
   const dx=f.x-a.x;if(Math.abs(dx)>.06){a.x+=Math.sign(dx)*.06;a.facing=Math.sign(dx);return}
   f.amount--;a.carrying="food";a.state="toFoodHome";return;
  }
- if(a.state==="toFoodHome"){if(Math.abs(a.x-CENTER)>.06){a.x+=Math.sign(CENTER-a.x)*.06;a.facing=Math.sign(CENTER-a.x);return}a.x=CENTER;a.y=HOME.y;if(setPath(a,{x:48,y:52},"foodToStorage"))return;a.state="surface";return}
+ if(a.state==="toFoodHome"){if(Math.abs(a.x-CENTER)>.06){a.x+=Math.sign(CENTER-a.x)*.06;a.facing=Math.sign(CENTER-a.x);return}a.x=CENTER;a.y=HOME.y;const depot=roomOpenTarget(rooms[2],{x:57,y:52});if(depot&&setPath(a,depot,"foodToStorage"))return;a.state="surface";a.carrying=null;return}
  if(a.state==="foodToStorage"){if(movePath(a)){a.timer=20;a.state="storeFood"}return}
  if(a.state==="storeFood"){if(--a.timer<=0){foodCount++;a.carrying=null;a.state="returning";goHome(a)}return}
  if(a.state==="toEntrance"){const dx=CENTER-a.x;if(Math.abs(dx)>.04){a.x+=Math.sign(dx)*.04;a.facing=Math.sign(dx);return}a.x=CENTER;a.y=HOME.y;const p=a.target,adj=[{x:p.x,y:p.y-1},{x:p.x-1,y:p.y},{x:p.x+1,y:p.y},{x:p.x,y:p.y+1}];let found=null;for(const n of adj)if(isOpen(n.x,n.y)){const path=pathfind(HOME,n);if(path){found=path;break}}if(found){a.path=found;a.state="toDig"}else{reserved.delete(key(p));a.state="surface"}return}
@@ -119,9 +129,42 @@ function updateQueen(){
 }
 function updateBrood(){
  for(const e of eggs){if(!e.carried){e.age++;if(e.age>950)e.stage=1;if(e.age>1900)e.stage=2}}
- for(const a of ants){if(a.state==="surface"&&eggs.some(e=>!e.carried)){const e=eggs.find(e=>!e.carried);e.carried=true;a.carrying="egg";a.egg=e;a.state="eggToEntrance"}}
- for(const a of ants){if(a.state==="eggToEntrance"){if(Math.abs(a.x-CENTER)>.06){a.x+=Math.sign(CENTER-a.x)*.06;a.facing=Math.sign(CENTER-a.x);continue}a.x=CENTER;a.y=HOME.y;const p=pathfind(HOME,queenRoomTarget());if(p){a.path=p;a.state="eggToNursery"}else{a.egg.carried=false;a.carrying=null;a.state="surface"}}else if(a.state==="eggToNursery"){if(a.path.length){movePath(a);continue}const path=pathfind({x:Math.round(a.x),y:Math.round(a.y)},{x:40,y:39});if(path){a.path=path;a.state="eggCarry"}else{a.egg.carried=false;a.carrying=null;a.state="surface"}}
-  else if(a.state==="eggCarry"){if(movePath(a)){a.egg.x=a.x;a.egg.y=a.y;a.egg.carried=false;a.egg.nursery=true;a.carrying=null;a.state="returning";goHome(a)}}
+ // Yavru odasi hazir olmadan isci yumurta tasimaya ayrilmaz.
+ if(nurseryReady()){
+  for(const a of ants){
+   if(a.state==="surface"&&a.role!=="forager"&&!a.carrying){
+    const e=eggs.find(e=>!e.carried&&!e.nursery);
+    if(e){e.carried=true;a.carrying="egg";a.egg=e;a.state="eggToEntrance";break}
+   }
+  }
+ }
+ for(const a of ants){
+  if(a.state==="eggToEntrance"){
+   if(Math.abs(a.x-CENTER)>.06){a.x+=Math.sign(CENTER-a.x)*.06;a.facing=Math.sign(CENTER-a.x);continue}
+   a.x=CENTER;a.y=HOME.y;
+   const q=roomOpenTarget(rooms[0],queenRoomTarget()),p=q&&pathfind(HOME,q);
+   if(p){a.path=p;a.state="eggToQueen"}else{a.egg.carried=false;a.carrying=null;a.egg=null;a.state="surface"}
+  }else if(a.state==="eggToQueen"){
+   if(movePath(a)){
+    const n=roomOpenTarget(rooms[1],{x:40,y:39});
+    const path=n&&pathfind({x:Math.round(a.x),y:Math.round(a.y)},n);
+    if(path){a.path=path;a.eggDestination=n;a.state="eggCarry"}
+    else{a.egg.carried=false;a.carrying=null;a.egg=null;a.state="surface"}
+   }
+  }else if(a.state==="eggCarry"){
+   if(movePath(a)){
+    a.egg.x=a.eggDestination.x;a.egg.y=a.eggDestination.y;a.egg.carried=false;a.egg.nursery=true;
+    a.carrying=null;a.egg=null;a.state="returning";goHome(a);
+   }
+  }
+ }
+ // Yuvaya birakilan yumurtalar gelisir ve yeni isciye donusur.
+ for(let i=eggs.length-1;i>=0;i--){
+  const e=eggs[i];
+  if(e.nursery&&e.age>3000){
+   const baby=makeAnt(40);baby.x=e.x;baby.y=e.y;baby.state="nurseryRest";baby.timer=500;baby.role="worker";
+   ants.push(baby);eggs.splice(i,1);
+  }
  }
 }
 function update(){tick++;if(tick%3600===0)day++;surfaceFood();ants.forEach(updateAnt);updateQueen();updateBrood();if(tick%20===0)updateStats()}
