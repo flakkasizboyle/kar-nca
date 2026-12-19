@@ -19,221 +19,127 @@ button:hover{background:#465461}.stat{background:#252c34;border:1px solid #39434
 <header><h1>🐜 Karınca Kolonisi</h1><div><button id="pause">⏸ Duraklat</button> <button id="reset">↻ Yeniden başlat</button></div></header>
 <div id="stats">
 <div class="stat">İşçiler<b id="workers">5</b></div><div class="stat">Yeraltında<b id="underground">0</b></div>
-<div class="stat">Odacıklar<b id="rooms">0</b></div><div class="stat">Taşınan toprak<b id="dirt">0</b></div><div class="stat">Gün<b id="day">1</b></div>
+<div class="stat">Odacıklar<b id="rooms">0</b></div><div class="stat">Depolanan yiyecek<b id="food">0</b></div><div class="stat">Taşınan toprak<b id="dirt">0</b></div><div class="stat">Gün<b id="day">1</b></div>
 </div>
 <div id="game"><canvas id="canvas" width="960" height="700"></canvas></div>
 <div id="controls"><span>Simülasyon hızı:</span>
 <button data-speed="1">1×</button><button data-speed="2">2×</button><button data-speed="5">5×</button><button data-speed="10">10×</button><button data-speed="20">20×</button><b id="speedText">1×</b></div>
-<div id="help">İşçiler başlangıçta yalnızca yüzeyde dolaşır. Zamanla giriş açıp toprağı hücre hücre taşırlar. Birden fazla işçi aynı anda farklı kazı noktalarında çalışabilir; her biri kazdığı tünelden geri çıkar. İlk odacık yeterince açıldıktan sonra kraliçe yuvaya yerleşir.</div>
+<div id="help">İşçiler toz tanesi büyüklüğündeki toprağı taşır. Organik biçimli odalar belirli büyüklüğe ulaşınca kazı durur. Kraliçe odası, yavru odası ve yiyecek deposu zamanla oluşur; işçiler yavruları ve yiyecekleri taşır.</div>
 <script>
 "use strict";
 const canvas=document.getElementById("canvas"),ctx=canvas.getContext("2d");
-const CELL=10,W=96,H=70,SURFACE=15,CENTER=48,HOME={x:CENTER,y:SURFACE-1};
+const CELL=10,W=96,H=70,SURFACE=15,CENTER=48,HOME={x:CENTER,y:14};
 const soilColors=["#79543a","#805a3c","#6b4933","#896044","#755039"];
-let soil=[],ants=[],queen=null,eggs=[],plan=[],reserved=new Set(),dirtPile=[];
-let speed=1,paused=false,tick=0,day=1,dirtCount=0,lastTime=0,accumulator=0;
-let queenStarted=false,queenSettled=false;
-const key=p=>p.x+","+p.y;
-const inside=(x,y)=>x>=0&&x<W&&y>=0&&y<H;
-function isOpen(x,y){return inside(x,y)&&(y===HOME.y||y>=SURFACE&&soil[y][x]===0)}
+let soil=[],ants=[],queen=null,eggs=[],plan=[],reserved=new Set(),dirtPile=[],foods=[];
+let speed=1,paused=false,tick=0,day=1,dirtCount=0,lastTime=0,accumulator=0,foodCount=0;
+const key=p=>p.x+","+p.y,inside=(x,y)=>x>=0&&x<W&&y>=0&&y<H;
+const rooms=[
+ {id:"queen",name:"Kraliçe odası",x:56,y:28,r:4.5,limit:44},
+ {id:"nursery",name:"Yavru odası",x:33,y:39,r:4,limit:34},
+ {id:"storage",name:"Yiyecek deposu",x:57,y:52,r:4,limit:34}
+];
 function makeSoil(){soil=[];for(let y=0;y<H;y++){soil[y]=[];for(let x=0;x<W;x++)soil[y][x]=y<SURFACE?0:1}}
-function makeAnt(x){return{x,y:HOME.y,vx:(Math.random()<.5?-1:1)*.025,facing:1,phase:Math.random()*6,state:"surface",path:[],target:null,carrying:false,timer:0,size:1}}
-function addRoom(x,y,w,h,anchor){
- const q=[anchor],seen=new Set([key(anchor)]);
- while(q.length){const p=q.shift();plan.push(p);
-  for(const n of [{x:p.x+1,y:p.y},{x:p.x-1,y:p.y},{x:p.x,y:p.y+1},{x:p.x,y:p.y-1}]){
-   if(n.x<x||n.x>=x+w||n.y<y||n.y>=y+h||seen.has(key(n)))continue;
-   seen.add(key(n));q.push(n);
-  }
+function makeAnt(x){return{x,y:HOME.y,vx:(Math.random()<.5?-1:1)*.025,facing:1,phase:Math.random()*6,state:"surface",path:[],target:null,carrying:null,timer:0,size:1,role:"worker"}}
+function blobCells(room){
+ const out=[];
+ for(let y=Math.floor(room.y-room.r-1);y<=room.y+room.r+1;y++)for(let x=Math.floor(room.x-room.r-1);x<=room.x+room.r+1;x++){
+  const dx=(x-room.x)/room.r,dy=(y-room.y)/(room.r*.82);
+  const angle=Math.atan2(dy,dx),edge=1+.13*Math.sin(angle*3+room.x)+.09*Math.cos(angle*5+room.y);
+  if(dx*dx+dy*dy<=edge*edge)out.push({x,y,room:room.id});
  }
+ return out;
 }
 function makePlan(){
  plan=[];
- // Ana giriş tüneli
- for(let y=SURFACE;y<=30;y++)plan.push({x:CENTER,y});
- // Sağ koridor ve ilk oda
- for(let x=CENTER+1;x<=CENTER+8;x++)plan.push({x,y:29});
- addRoom(CENTER+8,25,8,6,{x:CENTER+8,y:29});
- // Derin ana tünel
- for(let y=31;y<=43;y++)plan.push({x:CENTER,y});
- // Sol koridor ve ikinci oda
- for(let x=CENTER-1;x>=CENTER-8;x--)plan.push({x,y:40});
- addRoom(CENTER-15,36,8,6,{x:CENTER-8,y:40});
- // Alt tünel ve üçüncü oda
- for(let y=44;y<=55;y++)plan.push({x:CENTER,y});
- for(let x=CENTER+1;x<=CENTER+7;x++)plan.push({x,y:52});
- addRoom(CENTER+7,48,8,6,{x:CENTER+7,y:52});
- const seen=new Set();plan=plan.filter(p=>{if(seen.has(key(p)))return false;seen.add(key(p));return true});
+ for(let y=SURFACE;y<=28;y++)plan.push({x:CENTER,y});
+ for(let x=CENTER+1;x<=56;x++)plan.push({x,y:28});
+ for(let y=29;y<=39;y++)plan.push({x:CENTER,y});
+ for(let x=CENTER-1;x>=33;x--)plan.push({x,y:39});
+ for(let y=40;y<=52;y++)plan.push({x:CENTER,y});
+ for(let x=CENTER+1;x<=57;x++)plan.push({x,y:52});
+ for(const room of rooms)plan.push(...blobCells(room));
+ const seen=new Set();plan=plan.filter(p=>inside(p.x,p.y)&&p.y>=SURFACE&&!seen.has(key(p))&&(seen.add(key(p)),true));
 }
+function isOpen(x,y){return inside(x,y)&&(y===HOME.y||y>=SURFACE&&soil[y][x]===0)}
 function pathfind(start,goal){
  const q=[{x:start.x,y:start.y}],came=new Map([[key(start),null]]);
- while(q.length){
-  const p=q.shift();
-  if(p.x===goal.x&&p.y===goal.y){
-   const path=[];let k=key(p);
-   while(came.get(k)!==null){const [x,y]=k.split(",").map(Number);path.unshift({x,y});k=came.get(k)}
-   return path;
-  }
-  for(const n of [{x:p.x+1,y:p.y},{x:p.x-1,y:p.y},{x:p.x,y:p.y+1},{x:p.x,y:p.y-1}]){
-   const k=key(n);if(!inside(n.x,n.y)||came.has(k)||!isOpen(n.x,n.y))continue;
-   // Surface row is traversable, but the only underground exit is the entrance.
-   if(n.y===HOME.y&&n.x!==CENTER)continue;
-   if(p.y===HOME.y&&p.x!==CENTER)continue;
-   came.set(k,key(p));q.push(n);
-  }
- }
- return null;
+ while(q.length){const p=q.shift();if(p.x===goal.x&&p.y===goal.y){const path=[];let k=key(p);while(came.get(k)!==null){const [x,y]=k.split(",").map(Number);path.unshift({x,y});k=came.get(k)}return path}
+  for(const n of [{x:p.x+1,y:p.y},{x:p.x-1,y:p.y},{x:p.x,y:p.y+1},{x:p.x,y:p.y-1}]){const k=key(n);if(!inside(n.x,n.y)||came.has(k)||!isOpen(n.x,n.y)||(n.y===HOME.y&&n.x!==CENTER)||(p.y===HOME.y&&p.x!==CENTER))continue;came.set(k,key(p));q.push(n)}
+ }return null;
 }
-function getAccessibleTarget(){
- for(const p of plan){
-  const k=key(p);if(soil[p.y][p.x]===0||reserved.has(k))continue;
+function roomDug(room){return blobCells(room).filter(p=>soil[p.y]?.[p.x]===0).length}
+function targetFor(ant){
+ // Önce koridor, sonra her odanın kendi büyüklük sınırına kadar kazısı.
+ for(const p of plan){const k=key(p);if(soil[p.y][p.x]===0||reserved.has(k))continue;
+  const room=rooms.find(r=>p.room===r.id);
+  if(room&&roomDug(room)>=room.limit)continue;
   const adj=[{x:p.x,y:p.y-1},{x:p.x-1,y:p.y},{x:p.x+1,y:p.y},{x:p.x,y:p.y+1}];
-  for(const n of adj){
-   if(!isOpen(n.x,n.y))continue;
-   const path=pathfind(HOME,n);
-   if(path){reserved.add(k);return{target:p,path}}
+  for(const n of adj)if(isOpen(n.x,n.y)){const path=pathfind(HOME,n);if(path){reserved.add(k);return{target:p}}}
+ }return null;
+}
+function assignDig(ant){const j=targetFor(ant);if(j){ant.target=j.target;ant.state="toEntrance"}}
+function movePath(a){if(!a.path.length)return true;const p=a.path[0],dx=p.x-a.x,dy=p.y-a.y,d=Math.hypot(dx,dy),s=.075;if(d<=s){a.x=p.x;a.y=p.y;a.path.shift();return !a.path.length}a.facing=dx>=0?1:-1;a.x+=dx/d*s;a.y+=dy/d*s;a.phase+=.2;return false}
+function setPath(a,goal,state){const p=pathfind({x:Math.round(a.x),y:Math.round(a.y)},goal);if(p){a.path=p;a.state=state;return true}return false}
+function goHome(a){if(!setPath(a,HOME,"returning"))a.state="surface"}
+function surfaceFood(){if(tick%1500===0&&foods.length<5){foods.push({x:8+Math.random()*80,y:14.1,amount:5+Math.floor(Math.random()*5)})}}
+function nearestFood(a){return foods.filter(f=>f.amount>0).sort((u,v)=>Math.abs(u.x-a.x)-Math.abs(v.x-a.x))[0]}
+function updateAnt(a){
+ a.phase+=.045;
+ if(a.state==="surface"){
+  if(a.role==="forager"&&foods.some(f=>f.amount>0)){
+   const f=nearestFood(a);a.targetFood=f;a.state="toFood";return;
   }
- }
- return null;
-}
-function assignJob(ant){
- if(ant.state!=="surface")return;
- const job=getAccessibleTarget();if(!job)return;
- ant.target=job.target;ant.path=[];ant.state="toEntrance";
-}
-function movePath(ant){
- if(!ant.path.length)return true;
- const p=ant.path[0],dx=p.x-ant.x,dy=p.y-ant.y,d=Math.hypot(dx,dy),step=.07;
- if(d<=step){ant.x=p.x;ant.y=p.y;ant.path.shift();return ant.path.length===0}
- ant.facing=dx>=0?1:-1;ant.x+=dx/d*step;ant.y+=dy/d*step;ant.phase+=.2;return false;
-}
-function returnHome(ant){
- const path=pathfind({x:Math.round(ant.x),y:Math.round(ant.y)},HOME);
- if(path){ant.path=path;ant.state="returning"}else{ant.state="waiting";ant.path=[]}
-}
-function updateAnt(ant){
- ant.phase+=.045;
- if(ant.state==="surface"){
-  ant.x+=ant.vx;ant.facing=ant.vx>0?1:-1;
-  if(ant.x<3||ant.x>W-3)ant.vx*=-1;
-  // İşçiler farklı aralıklarla görev alır; her işçinin kendi işi vardır.
-  if(tick>220&&Math.random()<.0035)assignJob(ant);
+  a.x+=a.vx;a.facing=a.vx>0?1:-1;if(a.x<3||a.x>W-3)a.vx*=-1;
+  if(tick>220&&Math.random()<.004)assignDig(a);
+  if(tick>500&&Math.random()<.0018){a.role="forager"}
   return;
  }
- if(ant.state==="toEntrance"){
-  const dx=CENTER-ant.x;
-  if(Math.abs(dx)>.035){ant.facing=dx>0?1:-1;ant.x+=Math.sign(dx)*.035;return}
-  ant.x=CENTER;ant.y=HOME.y;
-  const p=ant.target,adj=[{x:p.x,y:p.y-1},{x:p.x-1,y:p.y},{x:p.x+1,y:p.y},{x:p.x,y:p.y+1}];
-  let chosen=null,path=null;
-  for(const n of adj){if(!isOpen(n.x,n.y))continue;const test=pathfind(HOME,n);if(test){chosen=n;path=test;break}}
-  if(!path){reserved.delete(key(ant.target));ant.target=null;ant.state="surface";return}
-  ant.path=path;ant.state="toDig";return;
+ if(a.state==="toFood"){
+  const f=a.targetFood;if(!f||f.amount<=0){a.state="surface";a.role="forager";return}
+  const dx=f.x-a.x;if(Math.abs(dx)>.06){a.x+=Math.sign(dx)*.06;a.facing=Math.sign(dx);return}
+  f.amount--;a.carrying="food";a.state="toFoodHome";return;
  }
- if(ant.state==="toDig"){
-  if(movePath(ant)){ant.state="digging";ant.timer=65+Math.floor(Math.random()*35)}
-  return;
- }
- if(ant.state==="digging"){
-  ant.timer--;
-  if(ant.timer<=0){
-   const p=ant.target;
-   if(p&&soil[p.y][p.x]===1){soil[p.y][p.x]=0;ant.carrying=true;dirtCount++}
-   reserved.delete(key(p));ant.state="returning";returnHome(ant);
-  }
-  return;
- }
- if(ant.state==="returning"){
-  if(movePath(ant)){ant.state="dropping";ant.timer=24}
-  return;
- }
- if(ant.state==="dropping"){
-  ant.timer--;
-  if(ant.timer<=0){
-   if(ant.carrying){dirtPile.push({x:ant.x+(Math.random()-.5)*1.4,y:HOME.y,size:.3+Math.random()*.4,color:soilColors[Math.floor(Math.random()*soilColors.length)]});ant.carrying=false}
-   ant.target=null;ant.state="surface";ant.vx=(Math.random()<.5?-1:1)*.025;
-  }
- }
+ if(a.state==="toFoodHome"){if(Math.abs(a.x-CENTER)>.06){a.x+=Math.sign(CENTER-a.x)*.06;a.facing=Math.sign(CENTER-a.x);return}a.x=CENTER;a.y=HOME.y;if(setPath(a,{x:57,y:52},"foodToStorage"))return;a.state="surface";return}
+ if(a.state==="foodToStorage"){if(movePath(a)){a.timer=20;a.state="storeFood"}return}
+ if(a.state==="storeFood"){if(--a.timer<=0){foodCount++;a.carrying=null;a.state="returning";goHome(a)}return}
+ if(a.state==="toEntrance"){const dx=CENTER-a.x;if(Math.abs(dx)>.04){a.x+=Math.sign(dx)*.04;a.facing=Math.sign(dx);return}a.x=CENTER;a.y=HOME.y;const p=a.target,adj=[{x:p.x,y:p.y-1},{x:p.x-1,y:p.y},{x:p.x+1,y:p.y},{x:p.x,y:p.y+1}];let found=null;for(const n of adj)if(isOpen(n.x,n.y)){const path=pathfind(HOME,n);if(path){found=path;break}}if(found){a.path=found;a.state="toDig"}else{reserved.delete(key(p));a.state="surface"}return}
+ if(a.state==="toDig"){if(movePath(a)){a.state="digging";a.timer=45+Math.random()*35}return}
+ if(a.state==="digging"){if(--a.timer<=0){const p=a.target;if(p&&soil[p.y][p.x]){soil[p.y][p.x]=0;a.carrying="dirt";dirtCount++}reserved.delete(key(p));goHome(a)}return}
+ if(a.state==="returning"){if(movePath(a)){a.state="dropping";a.timer=15}return}
+ if(a.state==="dropping"){if(--a.timer<=0){if(a.carrying==="dirt")dirtPile.push({x:a.x+(Math.random()-.5),y:HOME.y,size:.2+Math.random()*.25,color:soilColors[Math.floor(Math.random()*soilColors.length)]});a.carrying=null;a.target=null;a.state="surface";a.vx=(Math.random()<.5?-1:1)*.025}return}
 }
-function roomCells(x,y,w,h){let n=0;for(let yy=y;yy<y+h;yy++)for(let xx=x;xx<x+w;xx++)if(inside(xx,yy)&&soil[yy][xx]===0)n++;return n}
-function firstRoomReady(){return roomCells(CENTER+8,25,8,6)>=22}
+function queenRoomTarget(){return{x:56,y:28}}
 function updateQueen(){
- if(!queen&&firstRoomReady()){
-  queen={x:CENTER,y:HOME.y,state:"toNest",facing:1,phase:0,size:1.7,path:[],target:{x:CENTER+11,y:28}};
+ if(!queen&&roomDug(rooms[0])>=18){queen={x:CENTER,y:HOME.y,facing:1,phase:0,size:1.7,state:"enter",path:[]}}
+ if(!queen)return;queen.phase+=.035;
+ if(queen.state==="enter"){const dx=CENTER-queen.x;if(Math.abs(dx)>.04){queen.x+=Math.sign(dx)*.04;return}queen.x=CENTER;if(setPath(queen,queenRoomTarget(),"walk"))return}
+ if(queen.state==="walk"&&movePath(queen))queen.state="settled";
+ if(queen.state==="settled"&&tick%450===0)eggs.push({x:queen.x+(Math.random()-.5)*1.5,y:queen.y+1,age:0,stage:0,carried:false});
+}
+function updateBrood(){
+ for(const e of eggs){if(!e.carried){e.age++;if(e.age>950)e.stage=1;if(e.age>1900)e.stage=2}}
+ // Boşta işçiler yumurtaları kraliçe odasından yavru odasına taşır.
+ for(const a of ants){if(a.state==="surface"&&eggs.some(e=>!e.carried)){const e=eggs.find(e=>!e.carried);e.carried=true;a.carrying="egg";a.egg=e;a.state="eggToNursery";const near={x:Math.round(a.x),y:HOME.y};const path=pathfind(near,queenRoomTarget());if(path)a.path=path;else{e.carried=false;a.carrying=null;a.state="surface"}}}
+ for(const a of ants){if(a.state==="eggToNursery"){if(a.path.length){movePath(a);continue}const path=pathfind({x:Math.round(a.x),y:Math.round(a.y)},{x:33,y:39});if(path){a.path=path;a.state="eggCarry"}else{a.egg.carried=false;a.carrying=null;a.state="surface"}}
+  else if(a.state==="eggCarry"){if(movePath(a)){a.egg.x=a.x;a.egg.y=a.y;a.egg.carried=false;a.egg.nursery=true;a.carrying=null;a.state="returning";goHome(a)}}
  }
- if(!queen)return;
- queen.phase+=.04;
- if(queen.state==="toNest"){
-  const dx=CENTER-queen.x;
-  if(Math.abs(dx)>.035){queen.x+=Math.sign(dx)*.035;queen.facing=dx>0?1:-1;return}
-  queen.x=CENTER;
-  const path=pathfind(HOME,queen.target);
-  if(path){queen.path=path;queen.state="walking"}else return;
- }
- if(queen.state==="walking"&&movePath(queen)){queen.state="settled";queenSettled=true}
- if(queen.state==="settled"&&tick%500===0)eggs.push({x:queen.x+(Math.random()-.5),y:queen.y+1,age:0,stage:0});
 }
-function update(){
- tick++;if(tick%3600===0)day++;
- ants.forEach(updateAnt);
- updateQueen();
- for(const e of eggs){e.age++;if(e.age>1200)e.stage=1;if(e.age>2600)e.stage=2}
- if(tick%20===0)updateStats();
-}
-function drawBackground(){
- const g=ctx.createLinearGradient(0,0,0,SURFACE*CELL);g.addColorStop(0,"#a9d1e2");g.addColorStop(1,"#d5e6df");
- ctx.fillStyle=g;ctx.fillRect(0,0,canvas.width,SURFACE*CELL);
- ctx.fillStyle="#71964b";ctx.fillRect(0,SURFACE*CELL-3,canvas.width,4);
- ctx.strokeStyle="#547b3d";ctx.lineWidth=2;
- for(let x=8;x<canvas.width;x+=27){ctx.beginPath();ctx.moveTo(x,SURFACE*CELL-2);ctx.lineTo(x-2,SURFACE*CELL-8);ctx.moveTo(x,SURFACE*CELL-2);ctx.lineTo(x+3,SURFACE*CELL-7);ctx.stroke()}
-}
+function update(){tick++;if(tick%3600===0)day++;surfaceFood();ants.forEach(updateAnt);updateQueen();updateBrood();if(tick%20===0)updateStats()}
+function drawBackground(){const g=ctx.createLinearGradient(0,0,0,150);g.addColorStop(0,"#a9d1e2");g.addColorStop(1,"#d5e6df");ctx.fillStyle=g;ctx.fillRect(0,0,960,150);ctx.fillStyle="#71964b";ctx.fillRect(0,147,960,4);ctx.strokeStyle="#547b3d";for(let x=8;x<960;x+=27){ctx.beginPath();ctx.moveTo(x,148);ctx.lineTo(x-2,141);ctx.moveTo(x,148);ctx.lineTo(x+3,142);ctx.stroke()}}
 function drawSoil(){
- for(let y=SURFACE;y<H;y++)for(let x=0;x<W;x++){
-  const px=x*CELL,py=y*CELL;
-  if(soil[y][x]===0){ctx.fillStyle="#241b17";ctx.fillRect(px,py,CELL,CELL)}
-  else{ctx.fillStyle=soilColors[(x*17+y*31)%soilColors.length];ctx.fillRect(px,py,CELL,CELL);ctx.fillStyle="rgba(255,220,170,.08)";ctx.fillRect(px+1,py+1,CELL-2,1)}
+ ctx.fillStyle="#241b17";ctx.fillRect(0,150,960,550);
+ // Toprak kareleri yerine küçük, sık ve düzensiz toz tanecikleri.
+ for(let y=SURFACE;y<H;y++)for(let x=0;x<W;x++)if(soil[y][x]){
+  const seed=(x*73856093^y*19349663)>>>0;
+  for(let i=0;i<13;i++){const n=(seed+i*83492791)>>>0,px=x*CELL+1+(n%83)/10,py=y*CELL+1+((n>>>8)%83)/10,r=.45+((n>>>16)%10)/12;ctx.fillStyle=soilColors[(n>>>24)%soilColors.length];ctx.beginPath();ctx.arc(px,py,r,0,Math.PI*2);ctx.fill()}
  }
 }
-function drawAnt(a){
- ctx.save();ctx.translate(a.x*CELL,a.y*CELL);ctx.scale(a.facing||1,a.size||1);
- const swing=Math.sin(a.phase)*2;
- ctx.strokeStyle="#24130e";ctx.lineWidth=1.5;ctx.lineCap="round";
- for(let i=0;i<3;i++){const lx=-5+i*4,sw=Math.sin(a.phase+i*1.5)*2;
-  ctx.beginPath();ctx.moveTo(lx,0);ctx.lineTo(lx-2+sw,4);ctx.lineTo(lx-4+sw,7);ctx.stroke();
-  ctx.beginPath();ctx.moveTo(lx,0);ctx.lineTo(lx+2-sw,4);ctx.lineTo(lx+3-sw,7);ctx.stroke()}
- ctx.fillStyle=a.size>1.2?"#783321":"#34201a";ctx.beginPath();ctx.ellipse(-5,-2+swing*.12,a.size>1.2?7:4.8,a.size>1.2?5:3.5,0,0,Math.PI*2);ctx.fill();
- ctx.fillStyle="#42251b";ctx.beginPath();ctx.ellipse(0,-2,3,3,0,0,Math.PI*2);ctx.fill();
- ctx.fillStyle="#291711";ctx.beginPath();ctx.ellipse(5,-4,3.5,3.2,0,0,Math.PI*2);ctx.fill();
- ctx.fillStyle="#f0d3a4";ctx.beginPath();ctx.arc(6,-5,.8,0,Math.PI*2);ctx.fill();
- ctx.strokeStyle="#291711";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(6,-6);ctx.quadraticCurveTo(8,-11,11,-10);ctx.moveTo(5,-6);ctx.quadraticCurveTo(7,-10,9,-12);ctx.stroke();
- if(a.carrying){ctx.fillStyle="#b28a5c";ctx.beginPath();ctx.arc(1,-11,2.2,0,Math.PI*2);ctx.fill()}
- ctx.restore();
-}
-function draw(){
- ctx.clearRect(0,0,canvas.width,canvas.height);drawBackground();drawSoil();
- for(const p of dirtPile){ctx.fillStyle=p.color;ctx.fillRect(p.x*CELL,p.y*CELL,p.size*CELL,p.size*CELL)}
- ants.forEach(drawAnt);if(queen)drawAnt(queen);
- for(const e of eggs){ctx.fillStyle=e.stage===0?"#f3e8ca":e.stage===1?"#e5d5ad":"#cfc09b";ctx.beginPath();ctx.ellipse(e.x*CELL,e.y*CELL,3.5,2.2,0,0,Math.PI*2);ctx.fill()}
- ctx.fillStyle="#26333a";ctx.font="bold 12px Arial";ctx.fillText("YÜZEY",12,15);ctx.fillText("TOPRAK ALTI",12,SURFACE*CELL+18);
-}
-function updateStats(){
- document.getElementById("workers").textContent=ants.length+(queen?1:0);
- document.getElementById("underground").textContent=ants.filter(a=>a.state!=="surface"&&a.state!=="toEntrance").length+(queen&&queen.state==="settled"?1:0);
- document.getElementById("rooms").textContent=[roomCells(CENTER+8,25,8,6),roomCells(CENTER-15,36,8,6),roomCells(CENTER+7,48,8,6)].filter(n=>n>=22).length;
- document.getElementById("dirt").textContent=dirtCount;document.getElementById("day").textContent=day;
-}
-function reset(){
- makeSoil();ants=[];for(let i=0;i<5;i++)ants.push(makeAnt(27+i*9));
- queen=null;eggs=[];plan=[];reserved.clear();dirtPile=[];makePlan();
- tick=0;day=1;dirtCount=0;queenStarted=false;queenSettled=false;paused=false;
- document.getElementById("pause").textContent="⏸ Duraklat";updateStats();draw();
-}
-document.getElementById("pause").onclick=()=>{paused=!paused;document.getElementById("pause").textContent=paused?"▶ Devam et":"⏸ Duraklat"};
-document.getElementById("reset").onclick=reset;
-document.querySelectorAll("[data-speed]").forEach(b=>b.onclick=()=>{speed=Number(b.dataset.speed);document.getElementById("speedText").textContent=speed+"×"});
-function loop(t){if(!lastTime)lastTime=t;const dt=Math.min(100,t-lastTime);lastTime=t;
- if(!paused){accumulator+=dt*speed;let n=0;while(accumulator>=16&&n<80){update();accumulator-=16;n++}}
- draw();requestAnimationFrame(loop)}
+function drawAnt(a){ctx.save();ctx.translate(a.x*CELL,a.y*CELL);ctx.scale(a.facing||1,a.size||1);const sw=Math.sin(a.phase)*1.5;ctx.strokeStyle="#24130e";ctx.lineWidth=1.4;for(let i=0;i<3;i++){const lx=-5+i*4;ctx.beginPath();ctx.moveTo(lx,0);ctx.lineTo(lx-2+sw,4);ctx.lineTo(lx-4+sw,7);ctx.moveTo(lx,0);ctx.lineTo(lx+2-sw,4);ctx.lineTo(lx+3-sw,7);ctx.stroke()}ctx.fillStyle=a.size>1.2?"#783321":"#34201a";ctx.beginPath();ctx.ellipse(-5,-2, a.size>1.2?7:4.8, a.size>1.2?5:3.5,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#42251b";ctx.beginPath();ctx.ellipse(0,-2,3,3,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#291711";ctx.beginPath();ctx.ellipse(5,-4,3.5,3.2,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#f0d3a4";ctx.beginPath();ctx.arc(6,-5,.8,0,Math.PI*2);ctx.fill();ctx.strokeStyle="#291711";ctx.beginPath();ctx.moveTo(6,-6);ctx.quadraticCurveTo(8,-11,11,-10);ctx.stroke();if(a.carrying==="dirt"||a.carrying==="food"||a.carrying==="egg"){ctx.fillStyle=a.carrying==="food"?"#e5a83e":a.carrying==="egg"?"#f4e9cc":"#b28a5c";ctx.beginPath();ctx.arc(1,-11,2.4,0,Math.PI*2);ctx.fill()}ctx.restore()}
+function draw(){ctx.clearRect(0,0,960,700);drawBackground();drawSoil();for(const p of dirtPile){ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x*CELL,p.y*CELL,p.size*CELL,0,Math.PI*2);ctx.fill()}for(const f of foods){if(f.amount>0){ctx.fillStyle="#e6ad48";ctx.beginPath();ctx.arc(f.x*CELL,143,3+f.amount*.25,0,Math.PI*2);ctx.fill()}}ants.forEach(drawAnt);if(queen)drawAnt(queen);for(const e of eggs){ctx.fillStyle=e.stage===0?"#f3e8ca":e.stage===1?"#e5d5ad":"#cfc09b";ctx.beginPath();ctx.ellipse(e.x*CELL,e.y*CELL,3.5,2.2,0,0,Math.PI*2);ctx.fill()}ctx.fillStyle="#26333a";ctx.font="bold 12px Arial";ctx.fillText("YÜZEY",12,15);ctx.fillText("TOPRAK ALTI",12,168);ctx.fillStyle="#f0d6aa";ctx.font="11px Arial";for(const r of rooms){if(roomDug(r)>r.limit*.55)ctx.fillText(r.name,r.x*CELL-30,r.y*CELL-45)}}
+function updateStats(){document.getElementById("workers").textContent=ants.length+(queen?1:0);document.getElementById("underground").textContent=ants.filter(a=>!["surface","toEntrance","toFood","toFoodHome"].includes(a.state)).length;document.getElementById("rooms").textContent=rooms.filter(r=>roomDug(r)>=r.limit).length;document.getElementById("dirt").textContent=dirtCount;document.getElementById("food").textContent=foodCount;document.getElementById("day").textContent=day}
+function reset(){makeSoil();ants=[];for(let i=0;i<7;i++)ants.push(makeAnt(24+i*8));queen=null;eggs=[];reserved.clear();dirtPile=[];foods=[];makePlan();tick=0;day=1;dirtCount=0;foodCount=0;paused=false;document.getElementById("pause").textContent="⏸ Duraklat";updateStats();draw()}
+document.getElementById("pause").onclick=()=>{paused=!paused;document.getElementById("pause").textContent=paused?"▶ Devam et":"⏸ Duraklat"};document.getElementById("reset").onclick=reset;document.querySelectorAll("[data-speed]").forEach(b=>b.onclick=()=>{speed=Number(b.dataset.speed);document.getElementById("speedText").textContent=speed+"×"});
+function loop(t){if(!lastTime)lastTime=t;const dt=Math.min(100,t-lastTime);lastTime=t;if(!paused){accumulator+=dt*speed;let n=0;while(accumulator>=16&&n<80){update();accumulator-=16;n++}}draw();requestAnimationFrame(loop)}
 reset();requestAnimationFrame(loop);
 </script>
 </body>
