@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Karınca Kolonisi</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#171b20;color:#eee;font-family:Arial,sans-serif}
+header,#stats,#controls,#help{max-width:1000px;margin:auto;padding:12px;display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+header{justify-content:space-between}h1{font-size:20px;margin:0}
+button{background:#303943;color:white;border:1px solid #596572;border-radius:7px;padding:8px 13px;cursor:pointer}
+button:hover{background:#465461}.stat{background:#252c34;border:1px solid #39434e;border-radius:8px;padding:8px 12px;flex:1;min-width:100px;color:#aeb8c2;font-size:12px}
+.stat b{display:block;color:white;font-size:17px;margin-top:4px}
+#game{max-width:1000px;margin:auto;padding:0 10px}canvas{display:block;width:100%;height:auto;border:2px solid #46515b;border-radius:9px}
+#help{display:block;color:#aab3bd;font-size:12px;line-height:1.5;padding-bottom:18px}
+</style>
+</head>
+<body>
+<header><h1>🐜 Karınca Kolonisi</h1><div><button id="pause">⏸ Duraklat</button> <button id="reset">↻ Yeniden başlat</button></div></header>
+<div id="stats">
+<div class="stat">İşçiler<b id="workers">5</b></div><div class="stat">Yeraltında<b id="underground">0</b></div>
+<div class="stat">Odacıklar<b id="rooms">0</b></div><div class="stat">Taşınan toprak<b id="dirt">0</b></div><div class="stat">Gün<b id="day">1</b></div>
+</div>
+<div id="game"><canvas id="canvas" width="960" height="700"></canvas></div>
+<div id="controls"><span>Simülasyon hızı:</span>
+<button data-speed="1">1×</button><button data-speed="2">2×</button><button data-speed="5">5×</button><button data-speed="10">10×</button><button data-speed="20">20×</button><b id="speedText">1×</b></div>
+<div id="help">İşçiler başlangıçta yalnızca yüzeyde dolaşır. Zamanla giriş açıp toprağı hücre hücre taşırlar. Birden fazla işçi aynı anda farklı kazı noktalarında çalışabilir; her biri kazdığı tünelden geri çıkar. İlk odacık yeterince açıldıktan sonra kraliçe yuvaya yerleşir.</div>
+<script>
+"use strict";
+const canvas=document.getElementById("canvas"),ctx=canvas.getContext("2d");
+const CELL=10,W=96,H=70,SURFACE=15,CENTER=48,HOME={x:CENTER,y:SURFACE-1};
+const soilColors=["#79543a","#805a3c","#6b4933","#896044","#755039"];
+let soil=[],ants=[],queen=null,eggs=[],plan=[],reserved=new Set(),dirtPile=[];
+let speed=1,paused=false,tick=0,day=1,dirtCount=0,lastTime=0,accumulator=0;
+let queenStarted=false,queenSettled=false;
+const key=p=>p.x+","+p.y;
+const inside=(x,y)=>x>=0&&x<W&&y>=0&&y<H;
+function isOpen(x,y){return inside(x,y)&&(y===HOME.y||y>=SURFACE&&soil[y][x]===0)}
+function makeSoil(){soil=[];for(let y=0;y<H;y++){soil[y]=[];for(let x=0;x<W;x++)soil[y][x]=y<SURFACE?0:1}}
+function makeAnt(x){return{x,y:HOME.y,vx:(Math.random()<.5?-1:1)*.025,facing:1,phase:Math.random()*6,state:"surface",path:[],target:null,carrying:false,timer:0,size:1}}
+function addRoom(x,y,w,h,anchor){
+ const q=[anchor],seen=new Set([key(anchor)]);
+ while(q.length){const p=q.shift();plan.push(p);
+  for(const n of [{x:p.x+1,y:p.y},{x:p.x-1,y:p.y},{x:p.x,y:p.y+1},{x:p.x,y:p.y-1}]){
+   if(n.x<x||n.x>=x+w||n.y<y||n.y>=y+h||seen.has(key(n)))continue;
+   seen.add(key(n));q.push(n);
+  }
+ }
+}
+function makePlan(){
+ plan=[];
+ // Ana giriş tüneli
+ for(let y=SURFACE;y<=30;y++)plan.push({x:CENTER,y});
+ // Sağ koridor ve ilk oda
+ for(let x=CENTER+1;x<=CENTER+8;x++)plan.push({x,y:29});
+ addRoom(CENTER+8,25,8,6,{x:CENTER+8,y:29});
+ // Derin ana tünel
+ for(let y=31;y<=43;y++)plan.push({x:CENTER,y});
+ // Sol koridor ve ikinci oda
+ for(let x=CENTER-1;x>=CENTER-8;x--)plan.push({x,y:40});
+ addRoom(CENTER-15,36,8,6,{x:CENTER-8,y:40});
+ // Alt tünel ve üçüncü oda
+ for(let y=44;y<=55;y++)plan.push({x:CENTER,y});
+ for(let x=CENTER+1;x<=CENTER+7;x++)plan.push({x,y:52});
+ addRoom(CENTER+7,48,8,6,{x:CENTER+7,y:52});
+ const seen=new Set();plan=plan.filter(p=>{if(seen.has(key(p)))return false;seen.add(key(p));return true});
+}
+function pathfind(start,goal){
+ const q=[{x:start.x,y:start.y}],came=new Map([[key(start),null]]);
+ while(q.length){
+  const p=q.shift();
+  if(p.x===goal.x&&p.y===goal.y){
+   const path=[];let k=key(p);
+   while(came.get(k)!==null){const [x,y]=k.split(",").map(Number);path.unshift({x,y});k=came.get(k)}
+   return path;
+  }
+  for(const n of [{x:p.x+1,y:p.y},{x:p.x-1,y:p.y},{x:p.x,y:p.y+1},{x:p.x,y:p.y-1}]){
+   const k=key(n);if(!inside(n.x,n.y)||came.has(k)||!isOpen(n.x,n.y))continue;
+   // Surface row is traversable, but the only underground exit is the entrance.
+   if(n.y===HOME.y&&n.x!==CENTER)continue;
+   if(p.y===HOME.y&&p.x!==CENTER)continue;
+   came.set(k,key(p));q.push(n);
+  }
+ }
+ return null;
+}
+function getAccessibleTarget(){
+ for(const p of plan){
+  const k=key(p);if(soil[p.y][p.x]===0||reserved.has(k))continue;
+  const adj=[{x:p.x,y:p.y-1},{x:p.x-1,y:p.y},{x:p.x+1,y:p.y},{x:p.x,y:p.y+1}];
+  for(const n of adj){
+   if(!isOpen(n.x,n.y))continue;
+   const path=pathfind(HOME,n);
+   if(path){reserved.add(k);return{target:p,path}}
+  }
+ }
+ return null;
+}
+function assignJob(ant){
+ if(ant.state!=="surface")return;
+ const job=getAccessibleTarget();if(!job)return;
+ ant.target=job.target;ant.path=[];ant.state="toEntrance";
+}
+function movePath(ant){
+ if(!ant.path.length)return true;
+ const p=ant.path[0],dx=p.x-ant.x,dy=p.y-ant.y,d=Math.hypot(dx,dy),step=.07;
+ if(d<=step){ant.x=p.x;ant.y=p.y;ant.path.shift();return ant.path.length===0}
+ ant.facing=dx>=0?1:-1;ant.x+=dx/d*step;ant.y+=dy/d*step;ant.phase+=.2;return false;
+}
+function returnHome(ant){
+ const path=pathfind({x:Math.round(ant.x),y:Math.round(ant.y)},HOME);
+ if(path){ant.path=path;ant.state="returning"}else{ant.state="waiting";ant.path=[]}
+}
+function updateAnt(ant){
+ ant.phase+=.045;
+ if(ant.state==="surface"){
+  ant.x+=ant.vx;ant.facing=ant.vx>0?1:-1;
+  if(ant.x<3||ant.x>W-3)ant.vx*=-1;
+  // İşçiler farklı aralıklarla görev alır; her işçinin kendi işi vardır.
+  if(tick>220&&Math.random()<.0035)assignJob(ant);
+  return;
+ }
+ if(ant.state==="toEntrance"){
+  const dx=CENTER-ant.x;
+  if(Math.abs(dx)>.035){ant.facing=dx>0?1:-1;ant.x+=Math.sign(dx)*.035;return}
+  ant.x=CENTER;ant.y=HOME.y;
+  const p=ant.target,adj=[{x:p.x,y:p.y-1},{x:p.x-1,y:p.y},{x:p.x+1,y:p.y},{x:p.x,y:p.y+1}];
+  let chosen=null,path=null;
+  for(const n of adj){if(!isOpen(n.x,n.y))continue;const test=pathfind(HOME,n);if(test){chosen=n;path=test;break}}
+  if(!path){reserved.delete(key(ant.target));ant.target=null;ant.state="surface";return}
+  ant.path=path;ant.state="toDig";return;
+ }
+ if(ant.state==="toDig"){
+  if(movePath(ant)){ant.state="digging";ant.timer=65+Math.floor(Math.random()*35)}
+  return;
+ }
+ if(ant.state==="digging"){
+  ant.timer--;
+  if(ant.timer<=0){
+   const p=ant.target;
+   if(p&&soil[p.y][p.x]===1){soil[p.y][p.x]=0;ant.carrying=true;dirtCount++}
+   reserved.delete(key(p));ant.state="returning";returnHome(ant);
+  }
+  return;
+ }
+ if(ant.state==="returning"){
+  if(movePath(ant)){ant.state="dropping";ant.timer=24}
+  return;
+ }
+ if(ant.state==="dropping"){
+  ant.timer--;
+  if(ant.timer<=0){
+   if(ant.carrying){dirtPile.push({x:ant.x+(Math.random()-.5)*1.4,y:HOME.y,size:.3+Math.random()*.4,color:soilColors[Math.floor(Math.random()*soilColors.length)]});ant.carrying=false}
+   ant.target=null;ant.state="surface";ant.vx=(Math.random()<.5?-1:1)*.025;
+  }
+ }
+}
+function roomCells(x,y,w,h){let n=0;for(let yy=y;yy<y+h;yy++)for(let xx=x;xx<x+w;xx++)if(inside(xx,yy)&&soil[yy][xx]===0)n++;return n}
+function firstRoomReady(){return roomCells(CENTER+8,25,8,6)>=22}
+function updateQueen(){
+ if(!queen&&firstRoomReady()){
+  queen={x:CENTER,y:HOME.y,state:"toNest",facing:1,phase:0,size:1.7,path:[],target:{x:CENTER+11,y:28}};
+ }
+ if(!queen)return;
+ queen.phase+=.04;
+ if(queen.state==="toNest"){
+  const dx=CENTER-queen.x;
+  if(Math.abs(dx)>.035){queen.x+=Math.sign(dx)*.035;queen.facing=dx>0?1:-1;return}
+  queen.x=CENTER;
+  const path=pathfind(HOME,queen.target);
+  if(path){queen.path=path;queen.state="walking"}else return;
+ }
+ if(queen.state==="walking"&&movePath(queen)){queen.state="settled";queenSettled=true}
+ if(queen.state==="settled"&&tick%500===0)eggs.push({x:queen.x+(Math.random()-.5),y:queen.y+1,age:0,stage:0});
+}
+function update(){
+ tick++;if(tick%3600===0)day++;
+ ants.forEach(updateAnt);
+ updateQueen();
+ for(const e of eggs){e.age++;if(e.age>1200)e.stage=1;if(e.age>2600)e.stage=2}
+ if(tick%20===0)updateStats();
+}
+function drawBackground(){
+ const g=ctx.createLinearGradient(0,0,0,SURFACE*CELL);g.addColorStop(0,"#a9d1e2");g.addColorStop(1,"#d5e6df");
+ ctx.fillStyle=g;ctx.fillRect(0,0,canvas.width,SURFACE*CELL);
+ ctx.fillStyle="#71964b";ctx.fillRect(0,SURFACE*CELL-3,canvas.width,4);
+ ctx.strokeStyle="#547b3d";ctx.lineWidth=2;
+ for(let x=8;x<canvas.width;x+=27){ctx.beginPath();ctx.moveTo(x,SURFACE*CELL-2);ctx.lineTo(x-2,SURFACE*CELL-8);ctx.moveTo(x,SURFACE*CELL-2);ctx.lineTo(x+3,SURFACE*CELL-7);ctx.stroke()}
+}
+function drawSoil(){
+ for(let y=SURFACE;y<H;y++)for(let x=0;x<W;x++){
+  const px=x*CELL,py=y*CELL;
+  if(soil[y][x]===0){ctx.fillStyle="#241b17";ctx.fillRect(px,py,CELL,CELL)}
+  else{ctx.fillStyle=soilColors[(x*17+y*31)%soilColors.length];ctx.fillRect(px,py,CELL,CELL);ctx.fillStyle="rgba(255,220,170,.08)";ctx.fillRect(px+1,py+1,CELL-2,1)}
+ }
+}
+function drawAnt(a){
+ ctx.save();ctx.translate(a.x*CELL,a.y*CELL);ctx.scale(a.facing||1,a.size||1);
+ const swing=Math.sin(a.phase)*2;
+ ctx.strokeStyle="#24130e";ctx.lineWidth=1.5;ctx.lineCap="round";
+ for(let i=0;i<3;i++){const lx=-5+i*4,sw=Math.sin(a.phase+i*1.5)*2;
+  ctx.beginPath();ctx.moveTo(lx,0);ctx.lineTo(lx-2+sw,4);ctx.lineTo(lx-4+sw,7);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(lx,0);ctx.lineTo(lx+2-sw,4);ctx.lineTo(lx+3-sw,7);ctx.stroke()}
+ ctx.fillStyle=a.size>1.2?"#783321":"#34201a";ctx.beginPath();ctx.ellipse(-5,-2+swing*.12,a.size>1.2?7:4.8,a.size>1.2?5:3.5,0,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle="#42251b";ctx.beginPath();ctx.ellipse(0,-2,3,3,0,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle="#291711";ctx.beginPath();ctx.ellipse(5,-4,3.5,3.2,0,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle="#f0d3a4";ctx.beginPath();ctx.arc(6,-5,.8,0,Math.PI*2);ctx.fill();
+ ctx.strokeStyle="#291711";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(6,-6);ctx.quadraticCurveTo(8,-11,11,-10);ctx.moveTo(5,-6);ctx.quadraticCurveTo(7,-10,9,-12);ctx.stroke();
+ if(a.carrying){ctx.fillStyle="#b28a5c";ctx.beginPath();ctx.arc(1,-11,2.2,0,Math.PI*2);ctx.fill()}
+ ctx.restore();
+}
+function draw(){
+ ctx.clearRect(0,0,canvas.width,canvas.height);drawBackground();drawSoil();
+ for(const p of dirtPile){ctx.fillStyle=p.color;ctx.fillRect(p.x*CELL,p.y*CELL,p.size*CELL,p.size*CELL)}
+ ants.forEach(drawAnt);if(queen)drawAnt(queen);
+ for(const e of eggs){ctx.fillStyle=e.stage===0?"#f3e8ca":e.stage===1?"#e5d5ad":"#cfc09b";ctx.beginPath();ctx.ellipse(e.x*CELL,e.y*CELL,3.5,2.2,0,0,Math.PI*2);ctx.fill()}
+ ctx.fillStyle="#26333a";ctx.font="bold 12px Arial";ctx.fillText("YÜZEY",12,15);ctx.fillText("TOPRAK ALTI",12,SURFACE*CELL+18);
+}
+function updateStats(){
+ document.getElementById("workers").textContent=ants.length+(queen?1:0);
+ document.getElementById("underground").textContent=ants.filter(a=>a.state!=="surface"&&a.state!=="toEntrance").length+(queen&&queen.state==="settled"?1:0);
+ document.getElementById("rooms").textContent=[roomCells(CENTER+8,25,8,6),roomCells(CENTER-15,36,8,6),roomCells(CENTER+7,48,8,6)].filter(n=>n>=22).length;
+ document.getElementById("dirt").textContent=dirtCount;document.getElementById("day").textContent=day;
+}
+function reset(){
+ makeSoil();ants=[];for(let i=0;i<5;i++)ants.push(makeAnt(27+i*9));
+ queen=null;eggs=[];plan=[];reserved.clear();dirtPile=[];makePlan();
+ tick=0;day=1;dirtCount=0;queenStarted=false;queenSettled=false;paused=false;
+ document.getElementById("pause").textContent="⏸ Duraklat";updateStats();draw();
+}
+document.getElementById("pause").onclick=()=>{paused=!paused;document.getElementById("pause").textContent=paused?"▶ Devam et":"⏸ Duraklat"};
+document.getElementById("reset").onclick=reset;
+document.querySelectorAll("[data-speed]").forEach(b=>b.onclick=()=>{speed=Number(b.dataset.speed);document.getElementById("speedText").textContent=speed+"×"});
+function loop(t){if(!lastTime)lastTime=t;const dt=Math.min(100,t-lastTime);lastTime=t;
+ if(!paused){accumulator+=dt*speed;let n=0;while(accumulator>=16&&n<80){update();accumulator-=16;n++}}
+ draw();requestAnimationFrame(loop)}
+reset();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
