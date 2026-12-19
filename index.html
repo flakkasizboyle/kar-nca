@@ -28,6 +28,8 @@ button:hover{background:#465461}.stat{background:#252c34;border:1px solid #39434
 <script>
 "use strict";
 const canvas=document.getElementById("canvas"),ctx=canvas.getContext("2d");
+const soilLayer=document.createElement("canvas");soilLayer.width=960;soilLayer.height=700;
+const soilCtx=soilLayer.getContext("2d");
 const CELL=10,W=96,H=70,SURFACE=15,CENTER=48,HOME={x:CENTER,y:14};
 const soilColors=["#79543a","#805a3c","#6b4933","#896044","#755039"];
 let soil=[],ants=[],queen=null,eggs=[],plan=[],reserved=new Set(),dirtPile=[],foods=[];
@@ -38,7 +40,7 @@ const rooms=[
  {id:"nursery",name:"Yavru odası",x:33,y:39,r:4,limit:34},
  {id:"storage",name:"Yiyecek deposu",x:57,y:52,r:4,limit:34}
 ];
-function makeSoil(){soil=[];for(let y=0;y<H;y++){soil[y]=[];for(let x=0;x<W;x++)soil[y][x]=y<SURFACE?0:1}}
+function makeSoil(){soil=[];for(let y=0;y<H;y++){soil[y]=[];for(let x=0;x<W;x++)soil[y][x]=y<SURFACE?0:1}renderSoilLayer()}
 function makeAnt(x){return{x,y:HOME.y,vx:(Math.random()<.5?-1:1)*.025,facing:1,phase:Math.random()*6,state:"surface",path:[],target:null,carrying:null,timer:0,size:1,role:"worker"}}
 function blobCells(room){
  const out=[];
@@ -104,7 +106,7 @@ function updateAnt(a){
  if(a.state==="storeFood"){if(--a.timer<=0){foodCount++;a.carrying=null;a.state="returning";goHome(a)}return}
  if(a.state==="toEntrance"){const dx=CENTER-a.x;if(Math.abs(dx)>.04){a.x+=Math.sign(dx)*.04;a.facing=Math.sign(dx);return}a.x=CENTER;a.y=HOME.y;const p=a.target,adj=[{x:p.x,y:p.y-1},{x:p.x-1,y:p.y},{x:p.x+1,y:p.y},{x:p.x,y:p.y+1}];let found=null;for(const n of adj)if(isOpen(n.x,n.y)){const path=pathfind(HOME,n);if(path){found=path;break}}if(found){a.path=found;a.state="toDig"}else{reserved.delete(key(p));a.state="surface"}return}
  if(a.state==="toDig"){if(movePath(a)){a.state="digging";a.timer=45+Math.random()*35}return}
- if(a.state==="digging"){if(--a.timer<=0){const p=a.target;if(p&&soil[p.y][p.x]){soil[p.y][p.x]=0;a.carrying="dirt";dirtCount++}reserved.delete(key(p));goHome(a)}return}
+ if(a.state==="digging"){if(--a.timer<=0){const p=a.target;if(p&&soil[p.y][p.x]){soil[p.y][p.x]=0;redrawSoilCell(p.x,p.y);a.carrying="dirt";dirtCount++}reserved.delete(key(p));goHome(a)}return}
  if(a.state==="returning"){if(movePath(a)){a.state="dropping";a.timer=15}return}
  if(a.state==="dropping"){if(--a.timer<=0){if(a.carrying==="dirt")dirtPile.push({x:a.x+(Math.random()-.5),y:HOME.y,size:.2+Math.random()*.25,color:soilColors[Math.floor(Math.random()*soilColors.length)]});a.carrying=null;a.target=null;a.state="surface";a.vx=(Math.random()<.5?-1:1)*.025}return}
 }
@@ -127,12 +129,25 @@ function updateBrood(){
 function update(){tick++;if(tick%3600===0)day++;surfaceFood();ants.forEach(updateAnt);updateQueen();updateBrood();if(tick%20===0)updateStats()}
 function drawBackground(){const g=ctx.createLinearGradient(0,0,0,150);g.addColorStop(0,"#a9d1e2");g.addColorStop(1,"#d5e6df");ctx.fillStyle=g;ctx.fillRect(0,0,960,150);ctx.fillStyle="#71964b";ctx.fillRect(0,147,960,4);ctx.strokeStyle="#547b3d";for(let x=8;x<960;x+=27){ctx.beginPath();ctx.moveTo(x,148);ctx.lineTo(x-2,141);ctx.moveTo(x,148);ctx.lineTo(x+3,142);ctx.stroke()}}
 function drawSoil(){
- ctx.fillStyle="#241b17";ctx.fillRect(0,150,960,550);
- // Toprak kareleri yerine küçük, sık ve düzensiz toz tanecikleri.
- for(let y=SURFACE;y<H;y++)for(let x=0;x<W;x++)if(soil[y][x]){
-  const seed=(x*73856093^y*19349663)>>>0;
-  for(let i=0;i<13;i++){const n=(seed+i*83492791)>>>0,px=x*CELL+1+(n%83)/10,py=y*CELL+1+((n>>>8)%83)/10,r=.45+((n>>>16)%10)/12;ctx.fillStyle=soilColors[(n>>>24)%soilColors.length];ctx.beginPath();ctx.arc(px,py,r,0,Math.PI*2);ctx.fill()}
+ ctx.drawImage(soilLayer,0,0);
+}
+function redrawSoilCell(x,y){
+ const px=x*CELL,py=y*CELL;
+ soilCtx.clearRect(px,py,CELL,CELL);
+ soilCtx.fillStyle="#241b17";soilCtx.fillRect(px,py,CELL,CELL);
+ if(!soil[y][x])return;
+ const seed=(x*73856093^y*19349663)>>>0;
+ for(let i=0;i<13;i++){
+  const n=(seed+i*83492791)>>>0;
+  const tx=px+1+(n%83)/10,ty=py+1+((n>>>8)%83)/10,r=.45+((n>>>16)%10)/12;
+  soilCtx.fillStyle=soilColors[(n>>>24)%soilColors.length];
+  soilCtx.beginPath();soilCtx.arc(tx,ty,r,0,Math.PI*2);soilCtx.fill();
  }
+}
+function renderSoilLayer(){
+ soilCtx.clearRect(0,0,960,700);
+ soilCtx.fillStyle="#241b17";soilCtx.fillRect(0,SURFACE*CELL,960,550);
+ for(let y=SURFACE;y<H;y++)for(let x=0;x<W;x++)if(soil[y][x])redrawSoilCell(x,y);
 }
 function drawAnt(a){ctx.save();ctx.translate(a.x*CELL,a.y*CELL);ctx.scale(a.facing||1,a.size||1);const sw=Math.sin(a.phase)*1.5;ctx.strokeStyle="#24130e";ctx.lineWidth=1.4;for(let i=0;i<3;i++){const lx=-5+i*4;ctx.beginPath();ctx.moveTo(lx,0);ctx.lineTo(lx-2+sw,4);ctx.lineTo(lx-4+sw,7);ctx.moveTo(lx,0);ctx.lineTo(lx+2-sw,4);ctx.lineTo(lx+3-sw,7);ctx.stroke()}ctx.fillStyle=a.size>1.2?"#783321":"#34201a";ctx.beginPath();ctx.ellipse(-5,-2, a.size>1.2?7:4.8, a.size>1.2?5:3.5,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#42251b";ctx.beginPath();ctx.ellipse(0,-2,3,3,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#291711";ctx.beginPath();ctx.ellipse(5,-4,3.5,3.2,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#f0d3a4";ctx.beginPath();ctx.arc(6,-5,.8,0,Math.PI*2);ctx.fill();ctx.strokeStyle="#291711";ctx.beginPath();ctx.moveTo(6,-6);ctx.quadraticCurveTo(8,-11,11,-10);ctx.stroke();if(a.carrying==="dirt"||a.carrying==="food"||a.carrying==="egg"){ctx.fillStyle=a.carrying==="food"?"#e5a83e":a.carrying==="egg"?"#f4e9cc":"#b28a5c";ctx.beginPath();ctx.arc(1,-11,2.4,0,Math.PI*2);ctx.fill()}ctx.restore()}
 function draw(){ctx.clearRect(0,0,960,700);drawBackground();drawSoil();for(const p of dirtPile){ctx.fillStyle=p.color;ctx.beginPath();ctx.arc(p.x*CELL,p.y*CELL,p.size*CELL,0,Math.PI*2);ctx.fill()}for(const f of foods){if(f.amount>0){ctx.fillStyle="#e6ad48";ctx.beginPath();ctx.arc(f.x*CELL,143,3+f.amount*.25,0,Math.PI*2);ctx.fill()}}ants.forEach(drawAnt);if(queen)drawAnt(queen);for(const e of eggs){ctx.fillStyle=e.stage===0?"#f3e8ca":e.stage===1?"#e5d5ad":"#cfc09b";ctx.beginPath();ctx.ellipse(e.x*CELL,e.y*CELL,3.5,2.2,0,0,Math.PI*2);ctx.fill()}ctx.fillStyle="#26333a";ctx.font="bold 12px Arial";ctx.fillText("YÜZEY",12,15);ctx.fillText("TOPRAK ALTI",12,168);ctx.fillStyle="#f0d6aa";ctx.font="11px Arial";for(const r of rooms){if(roomDug(r)>r.limit*.55)ctx.fillText(r.name,r.x*CELL-30,r.y*CELL-45)}}
