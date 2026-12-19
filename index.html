@@ -99,7 +99,7 @@ function updateAnt(a){
   const dx=f.x-a.x;if(Math.abs(dx)>.06){a.x+=Math.sign(dx)*.06;a.facing=Math.sign(dx);return}
   f.amount--;a.carrying="food";a.state="toFoodHome";return;
  }
- if(a.state==="toFoodHome"){if(Math.abs(a.x-CENTER)>.06){a.x+=Math.sign(CENTER-a.x)*.06;a.facing=Math.sign(CENTER-a.x);return}a.x=CENTER;a.y=HOME.y;if(setPath(a,{x:57,y:52},"foodToStorage"))return;a.state="surface";return}
+ if(a.state==="toFoodHome"){if(Math.abs(a.x-CENTER)>.06){a.x+=Math.sign(CENTER-a.x)*.06;a.facing=Math.sign(CENTER-a.x);return}a.x=CENTER;a.y=HOME.y;if(setPath(a,{x:48,y:52},"foodToStorage"))return;a.state="surface";return}
  if(a.state==="foodToStorage"){if(movePath(a)){a.timer=20;a.state="storeFood"}return}
  if(a.state==="storeFood"){if(--a.timer<=0){foodCount++;a.carrying=null;a.state="returning";goHome(a)}return}
  if(a.state==="toEntrance"){const dx=CENTER-a.x;if(Math.abs(dx)>.04){a.x+=Math.sign(dx)*.04;a.facing=Math.sign(dx);return}a.x=CENTER;a.y=HOME.y;const p=a.target,adj=[{x:p.x,y:p.y-1},{x:p.x-1,y:p.y},{x:p.x+1,y:p.y},{x:p.x,y:p.y+1}];let found=null;for(const n of adj)if(isOpen(n.x,n.y)){const path=pathfind(HOME,n);if(path){found=path;break}}if(found){a.path=found;a.state="toDig"}else{reserved.delete(key(p));a.state="surface"}return}
@@ -119,8 +119,8 @@ function updateQueen(){
 function updateBrood(){
  for(const e of eggs){if(!e.carried){e.age++;if(e.age>950)e.stage=1;if(e.age>1900)e.stage=2}}
  // Boşta işçiler yumurtaları kraliçe odasından yavru odasına taşır.
- for(const a of ants){if(a.state==="surface"&&eggs.some(e=>!e.carried)){const e=eggs.find(e=>!e.carried);e.carried=true;a.carrying="egg";a.egg=e;a.state="eggToNursery";const near={x:Math.round(a.x),y:HOME.y};const path=pathfind(near,queenRoomTarget());if(path)a.path=path;else{e.carried=false;a.carrying=null;a.state="surface"}}}
- for(const a of ants){if(a.state==="eggToNursery"){if(a.path.length){movePath(a);continue}const path=pathfind({x:Math.round(a.x),y:Math.round(a.y)},{x:33,y:39});if(path){a.path=path;a.state="eggCarry"}else{a.egg.carried=false;a.carrying=null;a.state="surface"}}
+ for(const a of ants){if(a.state==="surface"&&eggs.some(e=>!e.carried)){const e=eggs.find(e=>!e.carried);e.carried=true;a.carrying="egg";a.egg=e;a.state="eggToEntrance";}}
+ for(const a of ants){if(a.state==="eggToEntrance"){if(Math.abs(a.x-CENTER)>.06){a.x+=Math.sign(CENTER-a.x)*.06;a.facing=Math.sign(CENTER-a.x);continue}a.x=CENTER;a.y=HOME.y;const p=pathfind(HOME,queenRoomTarget());if(p){a.path=p;a.state="eggToNursery"}else{a.egg.carried=false;a.carrying=null;a.state="surface"}}else if(a.state==="eggToNursery"){if(a.path.length){movePath(a);continue}const path=pathfind({x:Math.round(a.x),y:Math.round(a.y)},{x:40,y:39});if(path){a.path=path;a.state="eggCarry"}else{a.egg.carried=false;a.carrying=null;a.state="surface"}}
   else if(a.state==="eggCarry"){if(movePath(a)){a.egg.x=a.x;a.egg.y=a.y;a.egg.carried=false;a.egg.nursery=true;a.carrying=null;a.state="returning";goHome(a)}}
  }
 }
