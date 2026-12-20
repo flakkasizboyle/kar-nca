@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<title>Küçük Prens</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;color:#fff;font-family:system-ui,-apple-system,Segoe UI,sans-serif;overscroll-behavior:none}
+#app{height:100dvh;width:100vw;display:flex;flex-direction:column;background:#111}
+header,footer{height:48px;flex:0 0 48px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;background:#171717;z-index:2}
+header strong{font-size:15px;font-weight:600}
+button{border:0;border-radius:20px;background:#303030;color:#fff;padding:9px 15px;font-size:14px;min-width:42px}
+button:disabled{opacity:.3}
+#stage{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:8px 10px;background:#111;touch-action:pan-y}
+#pageCanvas{display:block;max-width:100%;max-height:100%;width:auto;height:auto;box-shadow:0 2px 24px #0009;background:white}
+#loading{position:absolute;color:#ddd;font-size:14px}
+#message{position:absolute;left:12px;right:12px;bottom:12px;text-align:center;color:#ffb4b4;font-size:13px}
+footer{justify-content:center;gap:18px}
+#counter{min-width:90px;text-align:center;font-size:13px;color:#ddd;font-variant-numeric:tabular-nums}
+#version{position:absolute;right:7px;bottom:2px;color:#777;font-size:9px}
+@media(orientation:landscape){header,footer{height:42px;flex-basis:42px}#stage{padding:4px}}
+</style>
+</head>
+<body>
+<div id="app">
+<header><strong>Küçük Prens</strong><button id="fullscreen" aria-label="Tam ekran">⛶ Tam ekran</button></header>
+<main id="stage"><div id="loading">Kitap yükleniyor…</div><canvas id="pageCanvas"></canvas><div id="message"></div></main>
+<footer>
+<button id="prev" disabled>‹</button><span id="counter">— / —</span><button id="next" disabled>›</button>
+</footer>
+<span id="version">v1</span>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+(() => {
+  const PDF_URL = './kucuk_prens.pdf';
+  const pdfjs = window.pdfjsLib;
+  const canvas = document.getElementById('pageCanvas');
+  const ctx = canvas.getContext('2d', { alpha:false });
+  const stage = document.getElementById('stage');
+  const loading = document.getElementById('loading');
+  const message = document.getElementById('message');
+  const prev = document.getElementById('prev');
+  const next = document.getElementById('next');
+  const counter = document.getElementById('counter');
+  let pdf = null, pageNumber = 1, rendering = false, renderAgain = false;
+  if (!pdfjs) {
+    loading.textContent = 'PDF görüntüleyici yüklenemedi. İnternet bağlantını kontrol et.';
+    return;
+  }
+  pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  async function renderPage() {
+    if (!pdf) return;
+    if (rendering) { renderAgain = true; return; }
+    rendering = true;
+    try {
+      const page = await pdf.getPage(pageNumber);
+      const base = page.getViewport({scale:1});
+      const availableW = Math.max(100, stage.clientWidth - 20);
+      const availableH = Math.max(100, stage.clientHeight - 16);
+      const fitScale = Math.min(availableW / base.width, availableH / base.height);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const viewport = page.getViewport({scale:fitScale * dpr});
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      canvas.style.width = Math.floor(base.width * fitScale) + 'px';
+      canvas.style.height = Math.floor(base.height * fitScale) + 'px';
+      await page.render({canvasContext:ctx, viewport}).promise;
+      counter.textContent = pageNumber + ' / ' + pdf.numPages;
+      prev.disabled = pageNumber <= 1;
+      next.disabled = pageNumber >= pdf.numPages;
+      loading.style.display = 'none';
+    } catch (e) {
+      message.textContent = 'Sayfa gösterilemedi. Sayfayı yenileyip tekrar deneyebilirsin.';
+      console.error(e);
+    } finally {
+      rendering = false;
+      if (renderAgain) { renderAgain = false; renderPage(); }
+    }
+  }
+  function go(delta) {
+    if (!pdf) return;
+    const target = Math.max(1, Math.min(pdf.numPages, pageNumber + delta));
+    if (target !== pageNumber) { pageNumber = target; renderPage(); }
+  }
+  prev.addEventListener('click', () => go(-1));
+  next.addEventListener('click', () => go(1));
+  document.getElementById('fullscreen').addEventListener('click', async () => {
+    try {
+      if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+      else await document.exitFullscreen();
+    } catch (_) { message.textContent = 'Bu tarayıcı tam ekran modunu desteklemiyor.'; }
+  });
+  let startX = 0, startY = 0;
+  stage.addEventListener('touchstart', e => {
+    if (!e.touches.length) return;
+    startX = e.touches[0].clientX; startY = e.touches[0].clientY;
+  }, {passive:true});
+  stage.addEventListener('touchend', e => {
+    if (!e.changedTouches.length) return;
+    const dx = e.changedTouches[0].clientX - startX;
+    const dy = e.changedTouches[0].clientY - startY;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.25) go(dx < 0 ? 1 : -1);
+  }, {passive:true});
+  let mouseStart = null;
+  stage.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') mouseStart = [e.clientX,e.clientY]; });
+  stage.addEventListener('pointerup', e => {
+    if (!mouseStart || e.pointerType !== 'mouse') return;
+    const dx = e.clientX - mouseStart[0], dy = e.clientY - mouseStart[1];
+    if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy)) go(dx < 0 ? 1 : -1);
+    mouseStart = null;
+  });
+  window.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight' || e.key === 'PageDown') go(1);
+    if (e.key === 'ArrowLeft' || e.key === 'PageUp') go(-1);
+  });
+  let resizeTimer;
+  window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderPage, 120); });
+  pdfjs.getDocument({url:PDF_URL}).promise.then(doc => {
+    pdf = doc;
+    counter.textContent = '1 / ' + pdf.numPages;
+    renderPage();
+  }).catch(err => {
+    loading.textContent = 'PDF dosyası açılamadı. kucuk_prens.pdf dosyasının yerinde olduğundan emin ol.';
+    console.error(err);
+  });
+})();
+</script>
+</body>
+</html>
