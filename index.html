@@ -8,129 +8,136 @@
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;color:#fff;font-family:system-ui,-apple-system,Segoe UI,sans-serif;overscroll-behavior:none}
-#app{height:100dvh;width:100vw;display:flex;flex-direction:column;background:#111}
-header,footer{height:48px;flex:0 0 48px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;background:#171717;z-index:2}
+#app{position:fixed;inset:0;display:flex;flex-direction:column;background:#111}
+header,footer{height:48px;flex:0 0 48px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;background:#171717;z-index:5}
 header strong{font-size:15px;font-weight:600}
 button{border:0;border-radius:20px;background:#303030;color:#fff;padding:9px 15px;font-size:14px;min-width:42px}
 button:disabled{opacity:.3}
-#stage{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:8px 10px;background:#111;touch-action:pan-y;perspective:1800px}
-#pageStack{position:relative;flex:none;transform-style:preserve-3d;box-shadow:0 2px 24px #0009;background:white}
-.page{position:absolute;inset:0;width:100%;height:100%;display:block;background:white}
-#underCanvas{z-index:1}
-#pageCanvas{z-index:2;transform-style:preserve-3d;backface-visibility:hidden;transform:rotateY(0deg)}
-#loading{position:absolute;color:#ddd;font-size:14px}
-#message{position:absolute;left:12px;right:12px;bottom:12px;text-align:center;color:#ffb4b4;font-size:13px;z-index:4}
+#stage{position:relative;flex:1;min-height:0;width:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:8px 10px;background:#111}
+#book-wrap{position:relative;display:flex;align-items:center;justify-content:center;flex:none;max-width:100%;max-height:100%}
+#book{width:100%;height:100%;margin:auto}
+.page{background:transparent;position:relative;overflow:hidden}
+.page canvas{display:block;width:100%;height:100%;object-fit:fill;user-select:none;-webkit-user-drag:none}
+#loading{position:absolute;color:#ddd;font-size:14px;z-index:3}
+#message{position:absolute;left:12px;right:12px;bottom:12px;text-align:center;color:#ffb4b4;font-size:13px;z-index:6}
 footer{justify-content:center;gap:18px}
 #counter{min-width:90px;text-align:center;font-size:13px;color:#ddd;font-variant-numeric:tabular-nums}
-#version{position:absolute;right:7px;bottom:2px;color:#777;font-size:9px}
+#version{position:absolute;right:7px;bottom:2px;color:#777;font-size:9px;z-index:6}
 @media(orientation:landscape){header,footer{height:42px;flex-basis:42px}#stage{padding:4px}}
 </style>
 </head>
 <body>
 <div id="app">
 <header><strong>Küçük Prens</strong><button id="fullscreen" aria-label="Tam ekran">⛶ Tam ekran</button></header>
-<main id="stage"><div id="loading">Kitap yükleniyor…</div><div id="pageStack"><canvas id="underCanvas" class="page"></canvas><canvas id="pageCanvas" class="page"></canvas></div><div id="message"></div></main>
+<main id="stage"><div id="loading">Kitap yükleniyor…</div><div id="book-wrap"><div id="book"></div></div><div id="message"></div></main>
 <footer><button id="prev" disabled>‹</button><span id="counter">— / —</span><button id="next" disabled>›</button></footer>
-<span id="version">v2</span>
+<span id="version">v3</span>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-<script>
-(() => {
-  const PDF_URL = './kucuk_prens.pdf';
-  const pdfjs = window.pdfjsLib;
-  const stage = document.getElementById('stage');
-  const stack = document.getElementById('pageStack');
-  const front = document.getElementById('pageCanvas');
-  const back = document.getElementById('underCanvas');
-  const frontCtx = front.getContext('2d',{alpha:false});
-  const backCtx = back.getContext('2d',{alpha:false});
-  const loading = document.getElementById('loading');
-  const message = document.getElementById('message');
-  const prev = document.getElementById('prev');
-  const next = document.getElementById('next');
-  const counter = document.getElementById('counter');
-  let pdf=null,pageNumber=1,busy=false,resizeTimer=null;
+<script type="module">
+import { PageFlip } from "https://esm.run/@gullabs/flipbook-core@3.2.2";
+
+const pdfjs=window.pdfjsLib;
+const stage=document.getElementById('stage');
+const wrap=document.getElementById('book-wrap');
+const bookRoot=document.getElementById('book');
+const loading=document.getElementById('loading');
+const message=document.getElementById('message');
+const counter=document.getElementById('counter');
+const prev=document.getElementById('prev');
+const next=document.getElementById('next');
+let flip=null,totalPages=0,pageRatio=0.72;
+
+function updateControls(){
+  if(!flip)return;
+  const index=flip.getCurrentPageIndex();
+  counter.textContent=(index+1)+' / '+totalPages;
+  prev.disabled=index<=0;
+  next.disabled=index>=totalPages-1;
+}
+function sizeBook(){
+  const availableW=Math.max(160,stage.clientWidth-20);
+  const availableH=Math.max(180,stage.clientHeight-16);
+  const width=Math.min(availableW,availableH*pageRatio);
+  const height=width/pageRatio;
+  wrap.style.width=Math.floor(width)+'px';
+  wrap.style.height=Math.floor(height)+'px';
+}
+async function buildBook(){
   if(!pdfjs){loading.textContent='PDF görüntüleyici yüklenemedi. İnternet bağlantını kontrol et.';return;}
   pdfjs.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  try{
+    const pdf=await pdfjs.getDocument({url:'./kucuk_prens.pdf'}).promise;
+    totalPages=pdf.numPages;
+    const first=await pdf.getPage(1);
+    const firstViewport=first.getViewport({scale:1});
+    pageRatio=firstViewport.width/firstViewport.height;
+    sizeBook();
 
-  async function paint(number,canvas,context){
-    const page=await pdf.getPage(number);
-    const base=page.getViewport({scale:1});
-    const fit=Math.min((stage.clientWidth-20)/base.width,(stage.clientHeight-16)/base.height);
-    const scale=Math.max(.1,fit);
-    const dpr=Math.min(window.devicePixelRatio||1,2);
-    const viewport=page.getViewport({scale:scale*dpr});
-    canvas.width=Math.floor(viewport.width);canvas.height=Math.floor(viewport.height);
-    canvas.style.width=Math.floor(base.width*scale)+'px';
-    canvas.style.height=Math.floor(base.height*scale)+'px';
-    await page.render({canvasContext:context,viewport}).promise;
-    return {width:Math.floor(base.width*scale),height:Math.floor(base.height*scale)};
+    const renderScale=1.5*560/firstViewport.width;
+    for(let number=1;number<=totalPages;number++){
+      const page=number===1?first:await pdf.getPage(number);
+      const viewport=page.getViewport({scale:renderScale});
+      const canvas=document.createElement('canvas');
+      canvas.width=Math.ceil(viewport.width);
+      canvas.height=Math.ceil(viewport.height);
+      const context=canvas.getContext('2d',{alpha:false});
+      await page.render({canvasContext:context,viewport}).promise;
+      const pageElement=document.createElement('div');
+      pageElement.className='page';
+      pageElement.appendChild(canvas);
+      bookRoot.appendChild(pageElement);
+    }
+
+    const pageHeight=560/pageRatio;
+    flip=new PageFlip(bookRoot,{
+      width:560,
+      height:pageHeight,
+      sizing:'responsive',
+      minWidth:260,
+      maxWidth:1400,
+      minHeight:190,
+      maxHeight:1000,
+      drawShadow:true,
+      flippingTime:850,
+      usePortrait:true,
+      initialPage:0,
+      autoSize:true,
+      maxShadowOpacity:.45,
+      hardCovers:false,
+      allowTouchScroll:false,
+      swipeDistance:25,
+      pointerInput:['mouse','touch','pen'],
+      foldCornerOnHover:true,
+      flipOnClick:'anywhere',
+      pageBackground:'transparent'
+    });
+    flip.loadFromHTML(bookRoot.querySelectorAll('.page'));
+    flip.on('flip',updateControls);
+    loading.style.display='none';
+    updateControls();
+  }catch(error){
+    console.error('Kitap motoru başlatılamadı:',error);
+    loading.textContent='Kitap açılamadı. İnternet bağlantısını kontrol edip tekrar dene.';
   }
-  async function renderPage(){
-    if(!pdf)return;
-    try{
-      front.style.transition='none';front.style.transform='rotateY(0deg)';
-      const size=await paint(pageNumber,front,frontCtx);
-      stack.style.width=size.width+'px';stack.style.height=size.height+'px';
-      back.width=front.width;back.height=front.height;
-      back.style.width=size.width+'px';back.style.height=size.height+'px';
-      backCtx.clearRect(0,0,back.width,back.height);
-      counter.textContent=pageNumber+' / '+pdf.numPages;
-      prev.disabled=pageNumber<=1;next.disabled=pageNumber>=pdf.numPages;
-      loading.style.display='none';
-    }catch(e){message.textContent='Sayfa gösterilemedi. Sayfayı yenileyip tekrar deneyebilirsin.';console.error(e);}
-  }
-  async function go(delta){
-    if(!pdf||busy)return;
-    const target=Math.max(1,Math.min(pdf.numPages,pageNumber+delta));
-    if(target===pageNumber)return;
-    busy=true;prev.disabled=true;next.disabled=true;
-    try{
-      const size=await paint(target,back,backCtx);
-      stack.style.width=size.width+'px';stack.style.height=size.height+'px';
-      front.style.transformOrigin=delta>0?'left center':'right center';
-      front.style.transition='none';
-      front.style.transform='rotateY(0deg)';
-      void front.offsetWidth;
-      front.style.transition='transform 620ms cubic-bezier(.2,.75,.2,1)';
-      front.style.transform=delta>0?'rotateY(-180deg)':'rotateY(180deg)';
-      await new Promise(resolve=>front.addEventListener('transitionend',resolve,{once:true}));
-      pageNumber=target;
-      front.style.transition='none';front.style.transform='rotateY(0deg)';
-      frontCtx.clearRect(0,0,front.width,front.height);
-      frontCtx.drawImage(back,0,0);
-      front.style.width=back.style.width;front.style.height=back.style.height;
-      backCtx.clearRect(0,0,back.width,back.height);
-      front.style.transformOrigin='left center';
-      counter.textContent=pageNumber+' / '+pdf.numPages;
-      prev.disabled=pageNumber<=1;next.disabled=pageNumber>=pdf.numPages;
-    }catch(e){message.textContent='Sayfa çevrilemedi.';console.error(e);}
-    finally{busy=false;}
-  }
-  prev.addEventListener('click',()=>go(-1));next.addEventListener('click',()=>go(1));
-  document.getElementById('fullscreen').addEventListener('click',async()=>{
-    try{if(!document.fullscreenElement)await document.documentElement.requestFullscreen();else await document.exitFullscreen();}
-    catch(_){message.textContent='Bu tarayıcı tam ekran modunu desteklemiyor.';}
-  });
-  let startX=0,startY=0;
-  stage.addEventListener('touchstart',e=>{if(e.touches.length){startX=e.touches[0].clientX;startY=e.touches[0].clientY;}},{passive:true});
-  stage.addEventListener('touchend',e=>{
-    if(!e.changedTouches.length)return;
-    const dx=e.changedTouches[0].clientX-startX,dy=e.changedTouches[0].clientY-startY;
-    if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.25)go(dx<0?1:-1);
-  },{passive:true});
-  let mouseStart=null;
-  stage.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse')mouseStart=[e.clientX,e.clientY];});
-  stage.addEventListener('pointerup',e=>{
-    if(!mouseStart||e.pointerType!=='mouse')return;
-    const dx=e.clientX-mouseStart[0],dy=e.clientY-mouseStart[1];
-    if(Math.abs(dx)>65&&Math.abs(dx)>Math.abs(dy))go(dx<0?1:-1);
-    mouseStart=null;
-  });
-  window.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key==='PageDown')go(1);if(e.key==='ArrowLeft'||e.key==='PageUp')go(-1);});
-  window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(!busy)renderPage();},150);});
-  pdfjs.getDocument({url:PDF_URL}).promise.then(doc=>{pdf=doc;renderPage();}).catch(err=>{loading.textContent='PDF dosyası açılamadı. kucuk_prens.pdf dosyasının yerinde olduğundan emin ol.';console.error(err);});
-})();
+}
+prev.addEventListener('click',()=>{if(flip)flip.flipPrev();});
+next.addEventListener('click',()=>{if(flip)flip.flipNext();});
+document.getElementById('fullscreen').addEventListener('click',async()=>{
+  try{if(!document.fullscreenElement)await document.documentElement.requestFullscreen();else await document.exitFullscreen();}
+  catch(_){message.textContent='Bu tarayıcı tam ekran modunu desteklemiyor.';}
+});
+document.addEventListener('keydown',event=>{
+  if(!flip||flip.isAnimating())return;
+  if(event.key==='ArrowRight')flip.flipNext();
+  if(event.key==='ArrowLeft')flip.flipPrev();
+});
+let resizeTimer;
+window.addEventListener('resize',()=>{
+  clearTimeout(resizeTimer);
+  resizeTimer=setTimeout(()=>{sizeBook();},150);
+});
+buildBook();
 </script>
 </body>
 </html>
