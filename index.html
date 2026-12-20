@@ -9,64 +9,27 @@
 *{box-sizing:border-box}
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#171717;font-family:system-ui,-apple-system,Segoe UI,sans-serif}
 #app{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#171717}
-#library{position:relative;width:min(100vw,56.2859vh);height:min(100vh,177.3188vw);aspect-ratio:941/1672;flex:none;overflow:visible}
-#library-image{display:block;width:100%;height:100%;object-fit:contain}
-#hotspots{position:absolute;inset:0;width:100%;height:100%;z-index:2}
-#book-link{cursor:pointer;fill:rgba(255,255,255,0);stroke:rgba(255,255,255,0);stroke-width:5}
+#library{position:relative;width:min(100vw,56.2859vh);height:min(100vh,177.3188vw);aspect-ratio:941/1672;flex:none}
+#library img{display:block;width:100%;height:100%;object-fit:contain}
+#hotspots{position:absolute;inset:0;width:100%;height:100%}
+#book-link{cursor:pointer;fill:rgba(255,255,255,0);stroke:rgba(255,255,255,0);stroke-width:5;transition:fill .15s,stroke .15s}
 #book-link:focus-visible{fill:rgba(255,255,255,.12);stroke:rgba(255,255,255,.85);outline:none}
 #hint{position:fixed;left:0;right:0;bottom:max(12px,env(safe-area-inset-bottom));text-align:center;color:rgba(255,255,255,.72);font-size:12px;text-shadow:0 1px 4px #000;pointer-events:none}
 #version{position:fixed;right:8px;bottom:3px;color:#777;font-size:9px}
-#opening{position:fixed;inset:0;z-index:10;display:none;align-items:center;justify-content:center;background:rgba(13,8,6,.94);perspective:1000px}
-#opening.active{display:flex}
-#zoom-stage{position:relative;width:min(100vw,56.2859vh);height:min(100vh,177.3188vw);aspect-ratio:941/1672;flex:none}
-#book-lift{position:absolute;inset:0;background-image:url("./Sıcak%20Piksel%20Sanatı%20Kitaplığı.png");background-size:100% 100%;background-repeat:no-repeat;clip-path:polygon(41.73% 46.66%,41.42% 55.05%,45.30% 55.40%,50.22% 54.57%,49.70% 46.75%);transform-origin:45.8% 51.1%;filter:drop-shadow(0 10px 8px rgba(0,0,0,.55));}
-#opening.active #book-lift{animation:lift-book 1050ms cubic-bezier(.2,.75,.2,1) forwards}
-#page-glow{position:absolute;left:50%;top:50%;width:0;height:0;background:#f2dfb8;border:2px solid #c9a875;box-shadow:0 0 50px rgba(255,218,155,.28);opacity:0;transform:translate(-50%,-50%) rotateY(90deg);border-radius:3px}
-#opening.active #page-glow{animation:reveal-pages 520ms ease-out 650ms forwards}
-@keyframes lift-book{
-  0%{transform:translate3d(0,0,0) scale(1) rotateY(0)}
-  48%{transform:translate3d(0,-2%,80px) scale(2.15) rotateY(-18deg)}
-  100%{transform:translate3d(0,-5%,130px) scale(3.05) rotateY(-30deg)}
-}
-@keyframes reveal-pages{
-  0%{width:0;height:0;opacity:0;transform:translate(-50%,-50%) rotateY(90deg)}
-  100%{width:min(48vw,230px);height:min(64vw,330px);opacity:1;transform:translate(-50%,-50%) rotateY(0)}
-}
-@media(prefers-reduced-motion:reduce){
- #opening.active #book-lift{animation-duration:1ms}
- #opening.active #page-glow{animation-duration:1ms;animation-delay:0ms}
-}
 </style>
 </head>
 <body>
 <main id="app">
   <div id="library">
-    <img id="library-image" src="./Sıcak%20Piksel%20Sanatı%20Kitaplığı.png" alt="Sıcak Piksel Sanatı Kitaplığı">
+    <img src="./Sıcak%20Piksel%20Sanatı%20Kitaplığı.png" alt="Sıcak Piksel Sanatı Kitaplığı">
     <svg id="hotspots" viewBox="0 0 941 1672" preserveAspectRatio="none" aria-label="Kitap bağlantısı">
-      <a id="book-link" href="./book.html" aria-label="Küçük Prens kitabını aç">
-        <polygon points="392.7,780.18 389.77,920.46 426.3,926.3 471.6,912.42 468.68,781.64"/>
+      <a href="./book.html" aria-label="Küçük Prens kitabını aç">
+        <polygon id="book-link" points="392.7,780.18 389.77,920.46 426.3,926.3 471.6,912.42 468.68,781.64"/>
       </a>
     </svg>
   </div>
 </main>
 <div id="hint">Kitabı açmak için üzerine dokun</div>
-<span id="version">v5</span>
-<div id="opening" aria-hidden="true">
-  <div id="zoom-stage"><div id="book-lift"></div><div id="page-glow"></div></div>
-</div>
-<script>
-const link=document.getElementById('book-link');
-const opening=document.getElementById('opening');
-let openingStarted=false;
-link.addEventListener('click',event=>{
-  event.preventDefault();
-  if(openingStarted)return;
-  openingStarted=true;
-  opening.classList.add('active');
-  opening.setAttribute('aria-hidden','false');
-  document.getElementById('hint').style.opacity='0';
-  window.setTimeout(()=>{window.location.href='./book.html';},1250);
-});
-</script>
+<span id="version">v6</span>
 </body>
 </html>
