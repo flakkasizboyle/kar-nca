@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<title>Küçük Prens</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;color:#fff;font-family:system-ui,-apple-system,Segoe UI,sans-serif;overscroll-behavior:none}
+#app{position:fixed;inset:0;display:flex;flex-direction:column;background:#111}
+header,footer{height:48px;flex:0 0 48px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;background:#171717;z-index:5}
+header strong{font-size:15px;font-weight:600}
+button{border:0;border-radius:20px;background:#303030;color:#fff;padding:9px 15px;font-size:14px;min-width:42px}
+button:disabled{opacity:.3}
+#stage{position:relative;flex:1;min-height:0;width:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;padding:8px 10px;background:#111}
+#book-wrap{position:relative;display:flex;align-items:center;justify-content:center;flex:none;max-width:100%;max-height:100%}
+#book{width:100%;height:100%;margin:auto}
+.page{background:transparent;position:relative;overflow:hidden}
+.page canvas{display:block;width:100%;height:100%;object-fit:fill;user-select:none;-webkit-user-drag:none}
+#loading{position:absolute;color:#ddd;font-size:14px;z-index:3}
+#message{position:absolute;left:12px;right:12px;bottom:12px;text-align:center;color:#ffb4b4;font-size:13px;z-index:6}
+footer{justify-content:center;gap:18px}
+#counter{min-width:90px;text-align:center;font-size:13px;color:#ddd;font-variant-numeric:tabular-nums}
+#version{position:absolute;right:7px;bottom:2px;color:#777;font-size:9px;z-index:6}
+@media(orientation:landscape){header,footer{height:42px;flex-basis:42px}#stage{padding:4px}}
+</style>
+</head>
+<body>
+<div id="app">
+<header><button id="back" aria-label="Kitaplığa dön">‹ Geri</button><strong>Küçük Prens</strong><button id="fullscreen" aria-label="Tam ekran">⛶ Tam ekran</button></header>
+<main id="stage"><div id="loading">Kitap yükleniyor…</div><div id="book-wrap"><div id="book"></div></div><div id="message"></div></main>
+<footer><button id="prev" disabled>‹</button><span id="counter">— / —</span><button id="next" disabled>›</button></footer>
+<span id="version">v4</span>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script type="module">
+import { PageFlip } from "https://esm.run/@gullabs/flipbook-core@3.2.2";
+
+const pdfjs=window.pdfjsLib;
+const stage=document.getElementById('stage');
+const wrap=document.getElementById('book-wrap');
+const bookRoot=document.getElementById('book');
+const loading=document.getElementById('loading');
+const message=document.getElementById('message');
+const counter=document.getElementById('counter');
+const prev=document.getElementById('prev');
+const next=document.getElementById('next');
+let flip=null,totalPages=0,pageRatio=0.72;
+
+function updateControls(){
+  if(!flip)return;
+  const index=flip.getCurrentPageIndex();
+  counter.textContent=(index+1)+' / '+totalPages;
+  prev.disabled=index<=0;
+  next.disabled=index>=totalPages-1;
+}
+function sizeBook(){
+  const availableW=Math.max(160,stage.clientWidth-20);
+  const availableH=Math.max(180,stage.clientHeight-16);
+  const width=Math.min(availableW,availableH*pageRatio);
+  const height=width/pageRatio;
+  wrap.style.width=Math.floor(width)+'px';
+  wrap.style.height=Math.floor(height)+'px';
+}
+async function buildBook(){
+  if(!pdfjs){loading.textContent='PDF görüntüleyici yüklenemedi. İnternet bağlantını kontrol et.';return;}
+  pdfjs.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  try{
+    const pdf=await pdfjs.getDocument({url:'./kucuk_prens.pdf'}).promise;
+    totalPages=pdf.numPages;
+    const first=await pdf.getPage(1);
+    const firstViewport=first.getViewport({scale:1});
+    pageRatio=firstViewport.width/firstViewport.height;
+    sizeBook();
+
+    const renderScale=1.5*560/firstViewport.width;
+    for(let number=1;number<=totalPages;number++){
+      const page=number===1?first:await pdf.getPage(number);
+      const viewport=page.getViewport({scale:renderScale});
+      const canvas=document.createElement('canvas');
+      canvas.width=Math.ceil(viewport.width);
+      canvas.height=Math.ceil(viewport.height);
+      const context=canvas.getContext('2d',{alpha:false});
+      await page.render({canvasContext:context,viewport}).promise;
+      const pageElement=document.createElement('div');
+      pageElement.className='page';
+      pageElement.appendChild(canvas);
+      bookRoot.appendChild(pageElement);
+    }
+
+    const pageHeight=560/pageRatio;
+    flip=new PageFlip(bookRoot,{
+      width:560,
+      height:pageHeight,
+      sizing:'responsive',
+      minWidth:260,
+      maxWidth:1400,
+      minHeight:190,
+      maxHeight:1000,
+      drawShadow:true,
+      flippingTime:850,
+      usePortrait:true,
+      initialPage:0,
+      autoSize:true,
+      maxShadowOpacity:.45,
+      hardCovers:false,
+      allowTouchScroll:false,
+      swipeDistance:25,
+      pointerInput:['mouse','touch','pen'],
+      foldCornerOnHover:true,
+      flipOnClick:'anywhere',
+      pageBackground:'transparent'
+    });
+    flip.loadFromHTML(bookRoot.querySelectorAll('.page'));
+    flip.on('flip',updateControls);
+    loading.style.display='none';
+    updateControls();
+  }catch(error){
+    console.error('Kitap motoru başlatılamadı:',error);
+    loading.textContent='Kitap açılamadı. İnternet bağlantısını kontrol edip tekrar dene.';
+  }
+}
+document.getElementById('back').addEventListener('click',()=>{window.location.href='./index.html';});
+prev.addEventListener('click',()=>{if(flip)flip.flipPrev();});
+next.addEventListener('click',()=>{if(flip)flip.flipNext();});
+document.getElementById('fullscreen').addEventListener('click',async()=>{
+  try{if(!document.fullscreenElement)await document.documentElement.requestFullscreen();else await document.exitFullscreen();}
+  catch(_){message.textContent='Bu tarayıcı tam ekran modunu desteklemiyor.';}
+});
+document.addEventListener('keydown',event=>{
+  if(!flip||flip.isAnimating())return;
+  if(event.key==='ArrowRight')flip.flipNext();
+  if(event.key==='ArrowLeft')flip.flipPrev();
+});
+let resizeTimer;
+window.addEventListener('resize',()=>{
+  clearTimeout(resizeTimer);
+  resizeTimer=setTimeout(()=>{sizeBook();},150);
+});
+buildBook();
+</script>
+</body>
+</html>
